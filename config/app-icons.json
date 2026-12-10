@@ -1,5 +1,5 @@
 {
- "_nota": "Silhuetas das aplicações do anel. A chave é o nome do conector em minúsculas, só letras e números (\"Google Calendar\" vira googlecalendar). Um conector cujo nome contém a chave também usa a silhueta (\"Z-API WhatsApp\" usa whatsapp). Os paths são do Simple Icons (https://simpleicons.org, CC0), em 24x24: para uma marca nova, copie o path do SVG dela.",
+ "_nota": "Silhuetas das aplicações do anel. A chave é o nome do conector em minúsculas, só letras e números (\"Google Calendar\" vira googlecalendar). Um conector cujo nome contém a chave também usa a silhueta (\"WhatsApp Business\" usa whatsapp). Os paths são do Simple Icons (https://simpleicons.org, CC0), em 24x24: para uma marca nova, copie o path do SVG dela.",
  "fonte": "simple-icons@16.37.0 (CC0)",
  "icones": {
   "claude": {

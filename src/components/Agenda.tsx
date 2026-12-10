@@ -591,10 +591,16 @@ const GoogleMark = () => (
   </svg>
 );
 
-const STEPS: [string, string, string][] = [
-  ["Ative a ", "Google Calendar API", "https://console.cloud.google.com/apis/library/calendar-json.googleapis.com"],
-  ["Configure o ", "login do app como Interno", "https://console.cloud.google.com/auth/overview"],
-  ["Crie um ", "cliente OAuth do tipo App para computador", "https://console.cloud.google.com/auth/clients/create"],
+// O passo a passo completo, com o que fazer se algo der errado, está no README (Agenda do Google).
+const STEPS: [string, string, string, string][] = [
+  ["Num projeto do Google Cloud, ative a ", "Google Calendar API", "https://console.cloud.google.com/apis/library/calendar-json.googleapis.com", ""],
+  [
+    "Configure a ",
+    "tela de login do app",
+    "https://console.cloud.google.com/auth/overview",
+    ": Interno numa conta do Google Workspace; Externo numa conta Gmail, e aí, em Público-alvo, publique o app (em Teste, o login cai a cada 7 dias)",
+  ],
+  ["Crie um ", "cliente OAuth do tipo App para computador", "https://console.cloud.google.com/auth/clients/create", ""],
 ];
 
 function Connect({ state, error: problem, reload }: { state: AgendaState; error: string; reload: (fresh?: boolean) => void }) {
@@ -635,14 +641,15 @@ function Connect({ state, error: problem, reload }: { state: AgendaState; error:
       }}
       style={css("display: flex; flex-direction: column; gap: 10px; padding: 2px 13px 14px")}
     >
-      <p style={css(`margin: 0; font-size: 12.5px; line-height: 1.5; color: ${MUTED}`)}>Para ler a sua agenda sem deixá-la pública, crie uma vez um acesso só de leitura no Google Cloud:</p>
+      <p style={css(`margin: 0; font-size: 12.5px; line-height: 1.5; color: ${MUTED}`)}>Para o app ler a sua agenda sem deixá-la pública, crie uma vez um acesso no Google Cloud. A chave é sua e fica só neste computador:</p>
       <ol style={css(`margin: 0; padding: 0 0 0 18px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; line-height: 1.45; color: ${MUTED}`)}>
-        {STEPS.map(([lead, label, href]) => (
+        {STEPS.map(([lead, label, href, tail]) => (
           <li key={href}>
             {lead}
             <a href={href} target="_blank" rel="noopener noreferrer" style={css(LINK)}>
               {label}
             </a>
+            {tail}
           </li>
         ))}
         <li>Cole abaixo o ID do cliente e a chave secreta</li>

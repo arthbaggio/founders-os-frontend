@@ -59,7 +59,7 @@ export function appStore(onChange: () => void, appRoot: string) {
   const bin = process.env.CLAUDE_BIN || "claude";
 
   // As silhuetas vetoriais. Vale a chave exata; senão, a maior chave contida no nome
-  // ("zapiwhatsapp" usa whatsapp).
+  // ("whatsappbusiness" usa whatsapp).
   let vectors: Record<string, { d: string }> = {};
   try {
     vectors = JSON.parse(readFileSync(join(appRoot, "config", "app-icons.json"), "utf8")).icones ?? {};
