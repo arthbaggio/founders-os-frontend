@@ -56,6 +56,8 @@ a { color: oklch(0.94 0.006 85); } a:hover { color: oklch(0.99 0.006 85); }
 .b-tool:hover { background-color: oklch(1 0 0 / 12%) !important; color: oklch(0.99 0.006 85) !important; transform: translateY(-1px); }
 .b-tool .b-tip { opacity: 0; transform: translate(-50%, 4px); transition: opacity 0.12s ease, transform 0.12s ease; }
 .b-tool:hover .b-tip, .b-tool:focus-visible .b-tip { opacity: 1; transform: translate(-50%, 0); }
+.b-logo .b-edit { opacity: 0; transition: opacity 0.12s ease; }
+.b-logo:hover .b-edit, .b-logo:focus-visible .b-edit, .b-logo[aria-expanded="true"] .b-edit { opacity: 1; }
 .b-fav .b-go { opacity: 0; }
 .b-fav:hover .b-go, .b-fav:focus-visible .b-go { opacity: 1; }
 .b-fav:hover .b-dept, .b-fav:focus-visible .b-dept { opacity: 0; }

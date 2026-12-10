@@ -171,7 +171,12 @@ export class Brain extends Component<Props, State> {
     if (!["depts", "rings", "force"].includes(saved.view)) saved.view = "depts";
     const tool = (item: unknown) => !!item && typeof (item as { name: unknown }).name === "string" && typeof (item as { url: unknown }).url === "string";
     if (!Array.isArray(saved.tools) || !saved.tools.every(tool) || saved.tools.length < MIN_TOOLS || saved.tools.length > MAX_TOOLS) saved.tools = TOOLS;
-    saved.tools = saved.tools.map((item, i) => ({ id: item.id || "t" + i, name: item.name, url: item.url }));
+    saved.tools = saved.tools.map((item, i) => ({
+      id: item.id || "t" + i,
+      name: item.name,
+      url: item.url,
+      ...(typeof item.logo === "string" && (item.logo === "" || item.logo.startsWith("data:image/")) ? { logo: item.logo } : {}),
+    }));
     if (!Array.isArray(saved.favs)) saved.favs = [];
     saved.favs = saved.favs.filter((path) => typeof path === "string").slice(0, MAX_FAVS);
     if (![0, 1, 2, 3, 4].includes(saved.nextCount)) saved.nextCount = NEXT;
