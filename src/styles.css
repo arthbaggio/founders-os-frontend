@@ -75,7 +75,7 @@ a { color: oklch(0.94 0.006 85); } a:hover { color: oklch(0.99 0.006 85); }
 .b-scrim { animation: b-fade 0.18s ease-out; }
 .b-phone { display: none !important; }
 @media (max-width: 1399px) { .b-title { position: static !important; transform: none !important; order: 3; flex: 1 0 100%; } .b-left { top: 160px !important; } }
-@media (max-width: 1180px) { .b-left, .b-right { width: 264px !important; } }
+@media (max-width: 1180px) { .b-left, .b-right { width: 264px !important; } .ag-word { display: none; } }
 @media (max-width: 900px) { .b-side, .b-right { display: none !important; } .b-phone { display: grid !important; } }
 @media (max-width: 799px) { .b-left { top: 214px !important; } }
 @media (max-width: 760px) { .b-set { flex-direction: column !important; } .b-setnav { width: auto !important; flex-direction: row !important; overflow-x: auto; border-right: 0 !important; border-bottom: 1px solid oklch(1 0 0 / 8%); } .b-setnav-title { display: none !important; } }

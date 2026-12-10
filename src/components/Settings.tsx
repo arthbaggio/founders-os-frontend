@@ -275,6 +275,7 @@ export function Settings({ tab, setTab, close, reset, home, patch, map, setMap, 
     ["title", "42%", "1.8%", "16%", "8%", "4px", "", show.title],
     ["search", left ? "72.4%" : "65.6%", "1.6%", "17.2%", "4.2%", "4px", "", show.search],
     ["gear", left ? "90.2%" : "83.4%", "1.6%", "8.7%", "4.2%", "4px", "", true],
+    ["agenda", "1.1%", "12.5%", "21.4%", show.skills ? "37.5%" : "85.7%", "6px", "Agenda", show.agenda],
     ["skills", "1.1%", "52%", "21.4%", "46.2%", "6px", "Skills e rotinas", show.skills],
     ["tools", "38.2%", "92%", "23.7%", "6.2%", "6px", "Ferramentas", show.tools],
     ["notes", "78.1%", show.legendBar ? "70.4%" : "76%", "20.8%", "22.2%", "6px", "Notas", show.notes],
@@ -463,6 +464,7 @@ export function Settings({ tab, setTab, close, reset, home, patch, map, setMap, 
                   })}
                 </div>
                 <div style={css("font-size: 12px; font-weight: 500; color: oklch(0.74 0.012 268)")}>Widgets</div>
+                {toggle("agenda", "Agenda de hoje", "Os eventos do Google Agenda, com o que vem agora")}
                 {toggle("skills", "Skills e rotinas", "As favoritas à mão e as próximas rotinas")}
                 {toggle("tools", "Ferramentas", "De 4 a 8 atalhos na barra de baixo")}
                 {toggle("notes", "Notas", "Anote rápido e mande para a wiki")}

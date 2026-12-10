@@ -14,6 +14,7 @@ import { Reader, type Page } from "./components/Reader";
 import { Clock } from "./components/Clock";
 import { Dock } from "./components/Dock";
 import { Manager, SkillsWidget } from "./components/Skills";
+import { AgendaWidget } from "./components/Agenda";
 import { AgentChat } from "./components/AgentChat";
 import { MissionControl } from "./components/MissionControl";
 import { NoteDialog, NotesWidget, blank, busy, titled, type Note } from "./components/Notes";
@@ -373,7 +374,7 @@ export class Brain extends Component<Props, State> {
     const foot = s.home.show.tools ? (s.home.toolNames ? 98 : 88) : 32;
     const panel = s.page ? 480 : s.manager || s.agents ? 440 : 0;
     const wide = panel > 0 && width > 900;
-    const left = wide && s.home.show.skills ? (width <= 1180 ? 264 : 308) + 32 : 0;
+    const left = wide && (s.home.show.skills || s.home.show.agenda) ? (width <= 1180 ? 264 : 308) + 32 : 0;
     const right = wide ? panel : 0;
     const key = foot + "," + left + "," + right;
     if (key === this.inset) return;
@@ -1247,6 +1248,7 @@ export class Brain extends Component<Props, State> {
           style={css("position: absolute; left: 16px; top: 112px; bottom: 16px; width: 308px; max-width: calc(100% - 32px); display: flex; flex-direction: column; gap: 12px; pointer-events: none")}
         >
           {card}
+          {show.agenda && <AgendaWidget now={s.now} compact={!!card} />}
           {show.skills && (
             <SkillsWidget
               cat={cat}

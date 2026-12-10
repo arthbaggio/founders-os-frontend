@@ -97,7 +97,7 @@ export function SkillsWidget({ cat, favs, nextCount, now, runs, run, openRun, di
     <section
       aria-label="Skills e rotinas"
       className="b-side b-scroll"
-      style={css(`flex: none; margin-top: auto; display: flex; flex-direction: column; max-height: 100%; overflow-y: auto; box-sizing: border-box; padding-bottom: 6px; ${GLASS}; pointer-events: auto`)}
+      style={css(`flex: 0 1 auto; min-height: 132px; margin-top: auto; display: flex; flex-direction: column; max-height: 100%; overflow-y: auto; box-sizing: border-box; padding-bottom: 6px; ${GLASS}; pointer-events: auto`)}
     >
       <div style={css("flex: none; display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 6px 0 13px")}>
         <Svg style={{ flex: "none", color: "oklch(0.74 0.012 268)" }}>

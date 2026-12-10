@@ -3,8 +3,8 @@
 import type { BrainNode } from "../server/scan";
 
 // --- O que aparece e como (Personalizar) ---
-export type Show = { skills: boolean; tools: boolean; notes: boolean; clock: boolean; views: boolean; title: boolean; search: boolean; legendBar: boolean };
-export const SHOW: Show = { skills: true, tools: true, notes: true, clock: true, views: true, title: true, search: true, legendBar: true };
+export type Show = { agenda: boolean; skills: boolean; tools: boolean; notes: boolean; clock: boolean; views: boolean; title: boolean; search: boolean; legendBar: boolean };
+export const SHOW: Show = { agenda: true, skills: true, tools: true, notes: true, clock: true, views: true, title: true, search: true, legendBar: true };
 
 export type ClockOpts = { side: "left" | "right"; seconds: boolean; date: boolean; h24: boolean };
 export const CLOCK: ClockOpts = { side: "right", seconds: true, date: false, h24: true };

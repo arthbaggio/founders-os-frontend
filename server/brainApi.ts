@@ -19,7 +19,7 @@ import { MAX_ATTEMPTS, pickBuilder, teamStore, writeTeamOrder } from "./openbotT
 import { NOTES_DIR, noteStore } from "./notes";
 import { DONE as CHAT_DONE, chatStore } from "./agentChat";
 import { historyAvailable, readAvatars, readHistory, readMission } from "./openbotHistory";
-import { readPending, readPriorities, taskStore, type Status } from "./tasks";
+import { readPending, readPriorities, STATUSES, taskStore, type Status } from "./tasks";
 import { readJournal, readLearnings, writeJournal } from "./journal";
 import { widgetStore } from "./widgets";
 import { askEggbot, listTemplates } from "./newAgent";
@@ -29,6 +29,7 @@ import { applyOrg, matchHead, orgNodes, orgStore, parentOf, type OrgNode } from 
 import { ACCESS, runStore, skillName } from "./runs";
 import { appStore } from "./apps";
 import { routineClock } from "./routines";
+import { agendaStore, oauthPage } from "./agenda";
 
 type Server = ViteDevServer | PreviewServer;
 
@@ -42,6 +43,9 @@ const AJUSTAR = (text: string) => "Ajuste a proposta: " + text + "\n\nAinda não
 const GRAVAR =
   "A proposta foi aprovada. Grave no wiki exatamente o que foi proposto, com o index.md da área e a entrada no wiki/log.md (passos 4 e 5 do CLAUDE.md). " +
   "Só escreva dentro de wiki/. No fim, liste em poucas linhas o que foi gravado.";
+
+// O endereço do próprio app: a volta do login do Google só é aceita nele.
+const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
 
 // O Dr. Eggbot no OpenBot aberto, se ele já foi instalado.
 const eggbotNow = () => openbotState().then((state) => (state.connected ? findEggbot(state.agents) : null)).catch(() => null);
@@ -62,6 +66,59 @@ export function brainApi(brainDir: string, resultsDir: string): Plugin {
   const notes = noteStore(brain);
   const runs = runStore(brain, results);
   const space = widgetStore(brain, results);
+  const agenda = agendaStore(appRoot);
+  // As tarefas com horário viram eventos na agenda principal do Google (só ida: app → Google).
+  // O app guarda qual evento é de qual tarefa e a versão que mandou, para só chamar o Google
+  // quando algo mudou. Sem permissão de escrita, os blocos esperam e sobem depois do login.
+  const eventsFile = join(results, "agenda", "tarefas.json");
+  const readEvents = (): Record<string, { eventId: string; sig: string }> => {
+    try {
+      const saved = JSON.parse(readFileSync(eventsFile, "utf8"));
+      return saved.brain === brain && saved.events ? saved.events : {};
+    } catch {
+      return {};
+    }
+  };
+  const writeEvents = (events: Record<string, { eventId: string; sig: string }>) => {
+    mkdirSync(join(results, "agenda"), { recursive: true });
+    writeFileSync(eventsFile, JSON.stringify({ brain, events }, null, 2));
+  };
+  let syncing: Promise<string> | null = null;
+  const syncEvents = (): Promise<string> => {
+    if (syncing) return syncing.then(() => syncEvents());
+    if (!agenda.canWrite()) return Promise.resolve("");
+    syncing = (async () => {
+      const saved = readEvents();
+      const wanted = new Map(tasks.scheduled().map((one) => [one.id, one]));
+      let problem = "";
+      for (const [id, one] of wanted) {
+        const sig = [one.title, one.start, one.minutes, one.done].join("|");
+        if (saved[id]?.sig === sig) continue;
+        try {
+          saved[id] = { eventId: await agenda.saveTaskEvent(one, saved[id]?.eventId), sig };
+        } catch (error) {
+          problem = "Não deu para salvar no Google Agenda: " + (error instanceof Error ? error.message : String(error));
+        }
+      }
+      for (const id of Object.keys(saved)) {
+        if (wanted.has(id)) continue;
+        try {
+          await agenda.deleteTaskEvent(saved[id].eventId);
+          delete saved[id];
+        } catch (error) {
+          problem = "Não deu para tirar do Google Agenda: " + (error instanceof Error ? error.message : String(error));
+        }
+      }
+      writeEvents(saved);
+      return problem;
+    })().finally(() => (syncing = null));
+    return syncing;
+  };
+  // O resultado de uma mudança nas tarefas: a lista nova e, se o Google falhou, o aviso.
+  const taskReply = async (extra: Record<string, unknown> = {}) => {
+    const warning = await syncEvents().catch((error) => String(error));
+    return { ...extra, tasks: tasks.list(), ...(warning ? { warning } : {}) };
+  };
   const org = orgStore(results);
   const fichas = fichaStore(results);
   // O plano desenhado com as fichas dos agentes por cima (skills, conectores, regras).
@@ -123,6 +180,24 @@ export function brainApi(brainDir: string, resultsDir: string): Plugin {
     if (out.status !== 202) return { status: out.status || 502, body: out.body ?? { error: "O OpenBot recusou a tarefa" } };
     tasks.assigned(id, { agentKey: one.key, agentName: one.name, agentId: agent.id, deliveryId: out.body?.deliveries?.[0]?.id ?? null, at: new Date().toISOString(), status: "queued", answer: "", error: null });
     return { status: 200, body: { ok: true, agent: one.name } };
+  };
+  // Mover no quadro. A tarefa com agente só é acionada ao entrar em Fazendo; enquanto o agente
+  // trabalha, ela fica presa lá. Sem agente, a pessoa move como quiser.
+  const moveTask = async (id: string, status: Status): Promise<{ status: number; error?: string }> => {
+    const task = tasks.get(id);
+    if (!task) return { status: 404, error: "Tarefa não encontrada" };
+    const run = tasks.runs()[id];
+    const busy = tasks.statusOf(task) === "fazendo" && run?.deliveryId && !CHAT_DONE.includes(run.status);
+    if (busy && status !== "fazendo") return { status: 409, error: "O agente ainda está trabalhando nessa tarefa" };
+    const name = task.meta.Agente ?? "";
+    if (status === "fazendo" && name && !busy) {
+      const one = designed().find((item) => item.name === name);
+      if (!one) return { status: 404, error: "O agente “" + name + "” não está mais no time" };
+      const out = await sendTask(id, one.key);
+      return out.status === 200 ? { status: 200 } : { status: out.status, error: (out.body as { error?: string }).error ?? "O OpenBot recusou a tarefa" };
+    }
+    tasks.move(id, status);
+    return { status: 200 };
   };
   // No modo automático, segue o servidor aberto que tem os agentes do time (no máximo a cada 10 s).
   let followedAt = 0;
@@ -282,6 +357,16 @@ export function brainApi(brainDir: string, resultsDir: string): Plugin {
     server.middlewares.use(async (req, res, next) => {
       const url = new URL(req.url ?? "/", "http://local");
       if (!url.pathname.startsWith("/api/")) return next();
+      // A volta do login do Google chega como navegação vinda de accounts.google.com, então não
+      // passa na checagem de origem; quem protege é o state de uso único com PKCE.
+      if (url.pathname === "/api/agenda/oauth" && req.method === "GET") {
+        if (!LOCAL.test(String(req.headers.host ?? ""))) return send(res, 403, { error: "Origem não permitida" });
+        const out = await agenda.finish(url.searchParams).catch(() => ({ ok: false, message: "Algo falhou ao concluir o login." }));
+        res.statusCode = 200;
+        res.setHeader("Content-Type", "text/html; charset=utf-8");
+        res.setHeader("Cache-Control", "no-store");
+        return res.end(oauthPage(out.ok, out.message));
+      }
       try {
         if (url.pathname === "/api/tree" && req.method === "GET") {
           // O dono de cada departamento, do time desenhado: o mapa mostra quem cuida de cada área.
@@ -328,18 +413,57 @@ export function brainApi(brainDir: string, resultsDir: string): Plugin {
           }
           return send(res, 200, { tasks: tasks.list() });
         }
+        // Tarefa nova: na pilha da esquerda, ou na coluna do "+" em que foi criada.
         if (url.pathname === "/api/tasks" && req.method === "POST") {
-          const { title, area, due } = JSON.parse((await body(req)) || "{}");
+          const { title, area, due, status, agent, start, minutes } = JSON.parse((await body(req)) || "{}");
           if (typeof title !== "string" || !title.trim()) return send(res, 400, { error: "Escreva a tarefa" });
-          const id = tasks.create(title.trim().slice(0, 300), typeof area === "string" ? area.trim() : "", typeof due === "string" ? due.trim() : "");
-          return send(res, 200, { id, tasks: tasks.list() });
+          const column: Status = STATUSES.includes(status) ? status : "pilha";
+          const id = tasks.create(title.trim().slice(0, 300), typeof area === "string" ? area.trim() : "", typeof due === "string" ? due.trim() : "", column === "fazendo" ? "a-fazer" : column, {
+            agent: typeof agent === "string" ? agent.trim() : "",
+            start: typeof start === "string" ? start : "",
+            minutes: Number(minutes) || 30,
+          });
+          // Criada direto em Fazendo: passa pelo mesmo caminho de mover (com agente, ele é acionado).
+          if (column === "fazendo") {
+            const out = await moveTask(id, "fazendo");
+            if (out.error) return send(res, out.status, await taskReply({ id, error: out.error }));
+          }
+          return send(res, 200, await taskReply({ id }));
         }
         if (url.pathname === "/api/tasks/move" && req.method === "POST") {
           const { id, status } = JSON.parse((await body(req)) || "{}");
-          if (!["a-fazer", "com-agente", "revisao", "feito"].includes(status) || !tasks.move(String(id), status as Status)) return send(res, 400, { error: "Não deu para mover" });
-          return send(res, 200, { tasks: tasks.list() });
+          if (!STATUSES.includes(status)) return send(res, 400, { error: "Não deu para mover" });
+          const out = await moveTask(String(id), status as Status);
+          if (out.error) return send(res, out.status, await taskReply({ error: out.error }));
+          return send(res, 200, await taskReply());
+        }
+        // Virar a pilha: o que estava em "depois" volta todo para a pilha da esquerda.
+        if (url.pathname === "/api/tasks/flip" && req.method === "POST") {
+          tasks.flip();
+          return send(res, 200, await taskReply());
         }
         // O Espaço: os mini apps que a pessoa pede na barra e arruma em cartões flutuantes.
+        // A agenda do dia (API do Google Agenda, com login OAuth só de leitura).
+        if (url.pathname === "/api/agenda" && req.method === "GET") {
+          const from = Number(url.searchParams.get("from"));
+          const to = Number(url.searchParams.get("to"));
+          if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from || to - from > 8 * 86400000) return send(res, 400, { error: "Intervalo inválido" });
+          const warning = await syncEvents().catch(() => "");
+          const out = await agenda.events(from, to, url.searchParams.has("fresh"));
+          return send(res, 200, { ...out, writable: agenda.canWrite(), ...(warning ? { warning } : {}) });
+        }
+        if (url.pathname === "/api/agenda/login" && req.method === "POST") {
+          const input = JSON.parse((await body(req)) || "{}");
+          return send(res, 200, agenda.start(input, "http://" + String(req.headers.host)));
+        }
+        if (url.pathname === "/api/agenda/toggle" && req.method === "POST") {
+          const { id, on } = JSON.parse((await body(req)) || "{}");
+          return send(res, 200, { ok: agenda.toggle(String(id ?? ""), !!on) });
+        }
+        if (url.pathname === "/api/agenda/logout" && req.method === "POST") {
+          const { forget } = JSON.parse((await body(req)) || "{}");
+          return send(res, 200, { ok: agenda.disconnect(!!forget) });
+        }
         if (url.pathname === "/api/space" && req.method === "GET") return send(res, 200, { widgets: space.list() });
         if (url.pathname === "/api/space" && req.method === "POST") {
           const { prompt, x, y } = JSON.parse((await body(req)) || "{}");
@@ -393,12 +517,12 @@ export function brainApi(brainDir: string, resultsDir: string): Plugin {
         if (url.pathname === "/api/tasks/edit" && req.method === "POST") {
           const { id, ...patch } = JSON.parse((await body(req)) || "{}");
           if (!tasks.edit(String(id), patch)) return send(res, 404, { error: "Tarefa não encontrada" });
-          return send(res, 200, { tasks: tasks.list() });
+          return send(res, 200, await taskReply());
         }
         if (url.pathname === "/api/tasks/delete" && req.method === "POST") {
           const { id } = JSON.parse((await body(req)) || "{}");
           tasks.remove(String(id));
-          return send(res, 200, { tasks: tasks.list() });
+          return send(res, 200, await taskReply());
         }
         if (url.pathname === "/api/tasks/assign" && req.method === "POST") {
           const { id, agent } = JSON.parse((await body(req)) || "{}");
@@ -410,7 +534,7 @@ export function brainApi(brainDir: string, resultsDir: string): Plugin {
           const { id, decision, comment } = JSON.parse((await body(req)) || "{}");
           if (decision === "approve") {
             tasks.move(String(id), "feito");
-            return send(res, 200, { tasks: tasks.list() });
+            return send(res, 200, await taskReply());
           }
           const run = tasks.runs()[String(id)];
           const note = typeof comment === "string" && comment.trim() ? comment.trim() : "Revise a entrega.";
