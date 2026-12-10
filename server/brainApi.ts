@@ -145,7 +145,7 @@ export function brainApi(brainDir: string, resultsDir: string): Plugin {
   };
   // Quando a lista de conectores muda, o mapa busca a árvore de novo (só no dev, que tem ws).
   let pushed: (() => void) | null = null;
-  const apps = appStore(() => pushed?.());
+  const apps = appStore(() => pushed?.(), appRoot);
   const plans = planStore(brain, results);
   const builder = builderStore(brain, results);
   const team = teamStore(brain, results);

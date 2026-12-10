@@ -7,6 +7,80 @@ import { areaAlias } from "./areaStyle";
 import { startSprings } from "./physics";
 
 const TAU = Math.PI * 2;
+
+// O logo de uma aplicação vira uma silhueta: a máscara do que se destaca do fundo do ícone. Um ícone
+// com fundo de cor (quadrado ou círculo) fica só com o desenho; um desenho solto no transparente
+// fica inteiro. O mapa pinta a máscara na cor do nó, então a marca aparece sem as cores dela.
+const masks = new Map();
+function loadMask(url) {
+    if (masks.has(url))
+        return masks.get(url);
+    const mask = { canvas: null };
+    masks.set(url, mask);
+    const img = new Image();
+    img.onload = () => {
+        const S = 64;
+        const c = document.createElement("canvas");
+        c.width = c.height = S;
+        const g = c.getContext("2d", { willReadFrequently: true });
+        g.drawImage(img, 0, 0, S, S);
+        const data = g.getImageData(0, 0, S, S);
+        const px = data.data;
+        const bins = new Map();
+        let opaque = 0;
+        let clear = 0;
+        for (let i = 0; i < px.length; i += 4) {
+            if (px[i + 3] < 200) {
+                clear++;
+                continue;
+            }
+            opaque++;
+            const key = ((px[i] >> 4) << 8) | ((px[i + 1] >> 4) << 4) | (px[i + 2] >> 4);
+            bins.set(key, (bins.get(key) || 0) + 1);
+        }
+        let top = 0;
+        let topKey = 0;
+        for (const [key, n] of bins)
+            if (n > top) {
+                top = n;
+                topKey = key;
+            }
+        const bg = [((topKey >> 8) & 15) * 17, ((topKey >> 4) & 15) * 17, ((topKey >> 0) & 15) * 17];
+        const corner = [px[0], px[1], px[2]];
+        const clearShare = clear / (S * S);
+        const tile = opaque > 0 && top / opaque > 0.4 && clearShare < 0.35;
+        for (let i = 0; i < px.length; i += 4) {
+            let a;
+            if (tile || clearShare < 0.04) {
+                const ref = tile ? bg : corner;
+                const d = Math.abs(px[i] - ref[0]) + Math.abs(px[i + 1] - ref[1]) + Math.abs(px[i + 2] - ref[2]);
+                a = Math.min(255, Math.max(0, (d - 60) * 2.2)) * (px[i + 3] / 255);
+            }
+            else
+                a = px[i + 3];
+            px[i] = px[i + 1] = px[i + 2] = 255;
+            px[i + 3] = a;
+        }
+        g.putImageData(data, 0, 0);
+        mask.canvas = c;
+    };
+    img.src = url;
+    return mask;
+}
+let tintCanvas = null;
+// Pinta a máscara de uma cor e desenha no tamanho pedido.
+function drawMask(ctx, mask, color, x, y, side) {
+    tintCanvas = tintCanvas || document.createElement("canvas");
+    tintCanvas.width = tintCanvas.height = 64;
+    const t = tintCanvas.getContext("2d");
+    t.clearRect(0, 0, 64, 64);
+    t.drawImage(mask, 0, 0);
+    t.globalCompositeOperation = "source-in";
+    t.fillStyle = color;
+    t.fillRect(0, 0, 64, 64);
+    t.globalCompositeOperation = "source-over";
+    ctx.drawImage(tintCanvas, x - side / 2, y - side / 2, side, side);
+}
 const UP = -Math.PI / 2;
 // A pasta que fica no centro do mapa: a própria empresa.
 const CENTER = "empresa";
@@ -152,6 +226,8 @@ function build(tree, measure, extras = []) {
     // As aplicações ligadas: só aparecem nas outras vistas, presas à empresa.
     const apps = extras.map((source) => {
         const node = add(source, center, "app", center);
+        node.icon = source.icon ? new Path2D(source.icon) : null;
+        node.logo = !node.icon && source.logo ? loadMask(source.logo) : null;
         node.wires = (source.links ?? [])
             .map((path) => (path === CENTER ? center : depts.find((dept) => dept.path === path)))
             .filter(Boolean);
@@ -1562,10 +1638,21 @@ function startBrain(canvas, tree, hooks, extras, resume = null) {
         ctx.stroke();
         if (r * k > 6) {
           ctx.fillStyle = color();
-          ctx.font = font(600, r * 0.95);
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          ctx.fillText(node.label[0], x, y + r * 0.06);
+          const side = r * 1.25;
+          if (node.icon) {
+            ctx.save();
+            ctx.translate(x - side / 2, y - side / 2);
+            ctx.scale(side / 24, side / 24);
+            ctx.fill(node.icon);
+            ctx.restore();
+          } else if (node.logo && node.logo.canvas) {
+            drawMask(ctx, node.logo.canvas, color(), x, y, side);
+          } else {
+            ctx.font = font(600, r * 0.95);
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(node.label[0], x, y + r * 0.06);
+          }
         }
       } else if (node.kind === "skill") {
         const g = r * 1.25;
