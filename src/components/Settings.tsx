@@ -1,6 +1,6 @@
 // O Personalizar: o diálogo que diz o que aparece em volta do mapa e como o
 // mapa se mostra. Tudo muda na hora e fica guardado neste navegador.
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { View } from "../brain/engine";
 import { css } from "../css";
 import { EFFORTS, MAX_FAVS, MAX_TOOLS, MIN_TOOLS, MODELS, okUrl, type Catalog, type ClockOpts, type Show, type Tool } from "../home";
@@ -79,6 +79,151 @@ function Label({ id, label, desc }: { id?: string; label: string; desc: string }
   );
 }
 
+// A imagem escolhida vira um PNG quadrado de 128 px (cabe com folga na barra e pesa pouco no
+// armazenamento do navegador). Fundo transparente continua transparente.
+function readLogo(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (!file.type.startsWith("image/") || file.size > 8 * 1024 * 1024) return reject(new Error("imagem"));
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const side = 128;
+      const w = img.naturalWidth || side;
+      const h = img.naturalHeight || side;
+      const fit = Math.min(side / w, side / h);
+      const canvas = document.createElement("canvas");
+      canvas.width = side;
+      canvas.height = side;
+      const ctx = canvas.getContext("2d");
+      URL.revokeObjectURL(url);
+      if (!ctx) return reject(new Error("imagem"));
+      ctx.drawImage(img, (side - w * fit) / 2, (side - h * fit) / 2, w * fit, h * fit);
+      resolve(canvas.toDataURL("image/png"));
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("imagem"));
+    };
+    img.src = url;
+  });
+}
+
+// O logo de um atalho: com o mouse em cima aparece o lápis; o clique abre Alterar / Remover.
+function LogoEdit({ tool, name, set }: { tool: Tool; name: string; set: (logo: string | undefined) => void }) {
+  const [open, setOpen] = useState(false);
+  const [bad, setBad] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const file = useRef<HTMLInputElement>(null);
+
+  // Clicar fora fecha. O Esc fecha só o menu (o onKeyDown abaixo segura o evento antes do diálogo).
+  useEffect(() => {
+    if (!open) return;
+    const away = (event: PointerEvent) => {
+      if (!box.current?.contains(event.target as Node)) setOpen(false);
+    };
+    window.addEventListener("pointerdown", away);
+    return () => window.removeEventListener("pointerdown", away);
+  }, [open]);
+
+  const close = () => {
+    setOpen(false);
+    setBad(false);
+  };
+  const pick = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const chosen = event.target.files?.[0];
+    event.target.value = "";
+    if (!chosen) return;
+    readLogo(chosen).then(
+      (logo) => {
+        set(logo);
+        close();
+      },
+      () => setBad(true),
+    );
+  };
+  const item = "display: flex; align-items: center; gap: 9px; width: 100%; height: 34px; padding: 0 9px; border: 0; border-radius: 8px; background: transparent; font: inherit; text-align: left; cursor: pointer";
+  const hasImage = tool.logo !== "";
+
+  return (
+    <div
+      ref={box}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && open) {
+          event.stopPropagation();
+          close();
+        }
+      }}
+      style={css("position: relative; flex: none")}
+    >
+      <button
+        className="b-btn b-logo"
+        aria-label={"Mudar a imagem de " + name}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => (open ? close() : setOpen(true))}
+        style={css("position: relative; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 9px; background: oklch(1 0 0 / 6%); color: oklch(0.9 0.008 268); cursor: pointer; overflow: hidden")}
+      >
+        <ToolIcon tool={tool} size={16} />
+        <span className="b-edit" aria-hidden="true" style={css("position: absolute; inset: 0; display: grid; place-items: center; background: oklch(0.14 0.008 268 / 72%); color: oklch(0.96 0.006 85)")}>
+          <Svg size={14}>
+            <path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4"></path>
+          </Svg>
+        </span>
+      </button>
+      <input ref={file} type="file" accept="image/*" tabIndex={-1} aria-hidden="true" onChange={pick} style={css("display: none")} />
+      {open && (
+        <div
+          role="menu"
+          aria-label={"Imagem de " + name}
+          style={css(
+            "position: absolute; z-index: 5; top: calc(100% + 6px); left: 0; width: 210px; box-sizing: border-box; padding: 5px; border-radius: 12px; border: 1px solid oklch(1 0 0 / 10%); background: oklch(0.185 0.008 268 / 96%); backdrop-filter: blur(20px); box-shadow: 0 1px 0 oklch(1 0 0 / 5%) inset, 0 20px 50px oklch(0 0 0 / 50%); animation: b-pop 0.16s ease-out",
+          )}
+        >
+          <button className="b-btn b-row" role="menuitem" autoFocus onClick={() => file.current?.click()} style={css(item + "; color: oklch(0.94 0.006 85)")}>
+            <Svg size={14}>
+              <path d="M12 16V4M7 9l5-5 5 5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"></path>
+            </Svg>
+            Alterar imagem
+          </button>
+          {tool.logo !== undefined && (
+            <button
+              className="b-btn b-row"
+              role="menuitem"
+              onClick={() => {
+                set(undefined);
+                close();
+              }}
+              style={css(item + "; color: oklch(0.94 0.006 85)")}
+            >
+              <Svg size={14}>
+                <path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"></path>
+              </Svg>
+              Voltar ao padrão
+            </button>
+          )}
+          {hasImage && (
+            <button
+              className="b-btn b-risk"
+              role="menuitem"
+              onClick={() => {
+                set("");
+                close();
+              }}
+              style={css(item + "; color: oklch(0.74 0.012 268)")}
+            >
+              <Svg size={14}>
+                <path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"></path>
+              </Svg>
+              Remover imagem
+            </button>
+          )}
+          {bad && <div style={css("padding: 6px 9px 4px; font-size: 12px; color: oklch(0.82 0.12 55)")}>Não deu para usar essa imagem. Tente um PNG, JPG ou SVG.</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 type Props = {
   tab: Tab;
   setTab: (tab: Tab) => void;
@@ -130,6 +275,7 @@ export function Settings({ tab, setTab, close, reset, home, patch, map, setMap, 
     ["title", "42%", "1.8%", "16%", "8%", "4px", "", show.title],
     ["search", left ? "72.4%" : "65.6%", "1.6%", "17.2%", "4.2%", "4px", "", show.search],
     ["gear", left ? "90.2%" : "83.4%", "1.6%", "8.7%", "4.2%", "4px", "", true],
+    ["agenda", "1.1%", "12.5%", "21.4%", show.skills ? "37.5%" : "85.7%", "6px", "Agenda", show.agenda],
     ["skills", "1.1%", "52%", "21.4%", "46.2%", "6px", "Skills e rotinas", show.skills],
     ["tools", "38.2%", "92%", "23.7%", "6.2%", "6px", "Ferramentas", show.tools],
     ["notes", "78.1%", show.legendBar ? "70.4%" : "76%", "20.8%", "22.2%", "6px", "Notas", show.notes],
@@ -187,6 +333,15 @@ export function Settings({ tab, setTab, close, reset, home, patch, map, setMap, 
   // --- Ferramentas ---
   const tools = home.tools;
   const setTool = (index: number, next: Partial<Tool>) => patch({ tools: tools.map((tool, i) => (i === index ? { ...tool, ...next } : tool)) });
+  // Sem valor, o atalho volta ao logo padrão (o campo sai); "" tira a imagem; texto é a imagem escolhida.
+  const setLogo = (index: number, logo: string | undefined) =>
+    patch({
+      tools: tools.map((tool, i) => {
+        if (i !== index) return tool;
+        const { logo: _old, ...rest } = tool;
+        return logo === undefined ? rest : { ...rest, logo };
+      }),
+    });
   const moveTool = (index: number, by: number) => {
     const list = tools.slice();
     const to = index + by;
@@ -309,6 +464,7 @@ export function Settings({ tab, setTab, close, reset, home, patch, map, setMap, 
                   })}
                 </div>
                 <div style={css("font-size: 12px; font-weight: 500; color: oklch(0.74 0.012 268)")}>Widgets</div>
+                {toggle("agenda", "Agenda de hoje", "Os eventos do Google Agenda, com o que vem agora")}
                 {toggle("skills", "Skills e rotinas", "As favoritas à mão e as próximas rotinas")}
                 {toggle("tools", "Ferramentas", "De 4 a 8 atalhos na barra de baixo")}
                 {toggle("notes", "Notas", "Anote rápido e mande para a wiki")}
@@ -466,9 +622,11 @@ export function Settings({ tab, setTab, close, reset, home, patch, map, setMap, 
                   const locked = tools.length <= MIN_TOOLS;
                   return (
                     <div key={tool.id} style={css("display: flex; align-items: center; gap: 10px; padding: 9px 0; border-bottom: 1px solid oklch(1 0 0 / 6%)")}>
-                      <span style={css("flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; background: oklch(1 0 0 / 6%); color: oklch(0.9 0.008 268)")}>
-                        <ToolIcon tool={tool} size={16} />
-                      </span>
+                      <LogoEdit
+                        tool={tool}
+                        name={name}
+                        set={(logo) => setLogo(i, logo)}
+                      />
                       <div style={css("flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px")}>
                         <input
                           className="b-input"
