@@ -1,26 +1,53 @@
 // O Mission Control: o segundo cérebro inteiro numa tela, sobre o mapa.
 //
-// Em cima, o time: cada agente com o mascote do OpenBot e o que está fazendo agora.
-// No centro, o quadro de tarefas (memory/to-dos.md, o mesmo arquivo da skill /todo):
-// A fazer → Com agente → Revisão → Feito. Uma tarefa vai para um agente com um clique
-// ou arrastando o cartão até o mascote; o cartão anda sozinho e volta para a pessoa
-// revisar. Ao lado: o que espera a pessoa, as prioridades do cérebro, a agenda das
-// rotinas, as pendências do wiki e a atividade recente.
+// Três páginas: Tarefas, Espaço e Time.
+// · Tarefas: o quadro (Pilha · A fazer · Fazendo · Revisão · Feito · Depois) e o
+//   calendário da semana, lendo memory/to-dos.md (o mesmo arquivo da skill /todo).
+//   O agente de cada tarefa é escolhido no detalhe dela e só é acionado em Fazendo.
+// · Time: cada agente com o mascote do OpenBot e o que está fazendo agora, o
+//   organograma e, ao lado, o que espera a pessoa, as prioridades, as rotinas, as
+//   pendências do wiki e a atividade recente.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { css } from "../css";
-import { KindIcon, Svg } from "./Icons";
-import { BotFace } from "./BotFace";
+import { Svg } from "./Icons";
 import { Space } from "./Space";
-import { areaAlias } from "../brain/areaStyle";
+import { TaskBoard } from "./TaskBoard";
+import { TaskCalendar } from "./TaskCalendar";
+import {
+  areaColorOf,
+  cap,
+  colorOf,
+  dayShort,
+  dueLabel,
+  Face,
+  GOLD,
+  GREEN,
+  isBusy,
+  isStuck,
+  LABEL,
+  MUTED,
+  PANEL,
+  plain,
+  post,
+  RED,
+  slotLabel,
+  startMs,
+  startText,
+  STATUS_INFO,
+  todayYmd,
+  type Agent,
+  type AgentState,
+  type Status,
+  type Task,
+  type TaskPatch,
+} from "./taskKit";
 
-type Agent = { key: string; name: string; owns?: string[]; mission: string; openbot: { id: string; name: string; avatar?: { seed: string; hue: number | null } } | null };
-type Routine = { name: string; active: boolean; schedule: any; next: string | null; last: { status: string; at: string; error: string | null } | null };
-type State = { working: boolean; turnStarted: string | null; step: string | null; answer: { text: string; at: string } | null; broken: number; routines: Routine[] };
+type State = AgentState;
 type Data = {
   openbot: { connected: boolean; reason: string | null };
   history: boolean;
   agents: Agent[];
-  mission: { agents: Record<string, State>; activity: { agentId: string; text: string; at: string }[] } | null;
+  mission: { agents: Record<string, AgentState>; activity: { agentId: string; text: string; at: string }[] } | null;
   pending: Record<string, { prompts?: any[]; approvals?: any[] } | null>;
   setup: { installed: boolean; running: boolean; localScripts: boolean; connector: { connectedAt: string | null; lastUse: string | null } } | null;
   team: string;
@@ -28,55 +55,12 @@ type Data = {
   brainPending: { page: string; area: string; text: string }[];
   org?: OrgData;
 };
-type Status = "a-fazer" | "com-agente" | "revisao" | "feito";
-type Task = {
-  id: string;
-  title: string;
-  area: string;
-  due: string;
-  created: string;
-  doneAt: string;
-  agent: string;
-  project: string;
-  notes: string;
-  focus: boolean;
-  status: Status;
-  run: { agentKey: string; agentName: string; agentId: string; status: string; answer: string; error: string | null; at: string } | null;
-};
-
-const PANEL = "border-radius: 14px; border: 1px solid oklch(1 0 0 / 10%); background: oklch(0.185 0.008 268 / 88%); backdrop-filter: blur(22px) saturate(1.3); box-shadow: 0 1px 0 oklch(1 0 0 / 5%) inset, 0 16px 40px oklch(0 0 0 / 40%)";
-const LABEL = "font-size: 12px; font-weight: 500; color: oklch(0.74 0.012 268)";
-const MUTED = "oklch(0.6 0.012 268)";
-const GOLD = "oklch(0.86 0.12 85)";
-const GREEN = "oklch(0.78 0.14 155)";
-const RED = "oklch(0.76 0.13 25)";
-const BLUE = "oklch(0.76 0.11 245)";
-type View = "quadro" | "lista" | "calendario" | "organograma";
-type Page = "meu-dia" | "espaco" | "time";
-const VIEWS: [View, string, string][] = [
+type Page = "tarefas" | "espaco" | "time";
+type TaskView = "quadro" | "calendario";
+const TASK_VIEWS: [TaskView, string, string][] = [
   ["quadro", "Quadro", "M4 4h4v16H4zM10 4h4v10h-4zM16 4h4v13h-4z"],
-  ["lista", "Lista", "M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"],
   ["calendario", "Calendário", "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4"],
-  ["organograma", "Organograma", "M9 3h6v5H9zM3 16h6v5H3zM15 16h6v5h-6zM12 8v4M6 16v-4h12v4"],
 ];
-const NOTE_ICON = "M5 4h10l4 4v12H5zM14 4v5h5M8 13h8M8 17h5";
-const COLUMNS: { key: Status; title: string; color: string; empty: string; icon: string }[] = [
-  { key: "a-fazer", title: "A fazer", color: "oklch(0.82 0.01 268)", empty: "Escreva uma tarefa acima ou puxe uma pendência do cérebro", icon: "M12 5v14M5 12h14" },
-  { key: "com-agente", title: "Com agente", color: BLUE, empty: "Arraste um cartão até aqui ou até um mascote do time", icon: "M5 12h14M13 6l6 6-6 6" },
-  { key: "revisao", title: "Revisão", color: GOLD, empty: "Quando um agente terminar, a entrega aparece aqui", icon: "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z" },
-  { key: "feito", title: "Feito", color: GREEN, empty: "As tarefas aprovadas ficam aqui", icon: "M5 12l5 5 9-10" },
-];
-
-const colorOf = (agent: Agent) => {
-  const area = agent.owns?.[0];
-  return !area || area === "empresa" ? "oklch(0.94 0.006 85)" : `var(--area-${area})`;
-};
-const iconOf = (agent: Agent) => {
-  const area = agent.owns?.[0] ?? areaAlias(agent.name) ?? "";
-  return !area || area === "empresa" ? "company" : area;
-};
-const cap = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
-const plain = (text: string) => text.replace(/```[\s\S]*?```/g, " ").replace(/[#*_`>|]/g, "").replace(/\s+/g, " ").trim();
 const hour = (iso: string) => new Date(iso).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
 const ago = (iso: string) => {
   const minutes = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
@@ -93,7 +77,6 @@ const when = (iso: string) => {
   if (date.toDateString() === new Date(today.getTime() + 86400000).toDateString()) return "Amanhã " + hour(iso);
   return date.toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit" }) + " " + hour(iso);
 };
-const dayShort = (ymd: string) => (ymd ? new Date(ymd + "T12:00:00").toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" }) : "");
 const RUN: Record<string, [string, string]> = {
   succeeded: ["Deu certo", GREEN],
   failed: ["Falhou", RED],
@@ -104,23 +87,6 @@ const RUN: Record<string, [string, string]> = {
   cancelled: ["Cancelada", MUTED],
 };
 
-async function post(url: string, body: unknown) {
-  const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || "Não deu certo");
-  return data;
-}
-
-function Face({ agent, size, working }: { agent: Agent; size: number; working?: boolean }) {
-  return agent.openbot?.avatar ? (
-    <BotFace seed={agent.openbot.avatar.seed} hue={agent.openbot.avatar.hue} size={size} mood={working ? "trabalhando" : "calmo"} />
-  ) : (
-    <span style={css(`display: grid; place-items: center; width: ${size}px; height: ${size}px; border-radius: 99px; border: 1px solid ${colorOf(agent)}; color: ${colorOf(agent)}; opacity: 0.5`)}>
-      <KindIcon name={iconOf(agent)} />
-    </span>
-  );
-}
-
 type Props = { close: () => void; openAgent: (area: string) => void; setup: () => void; openPage: (path: string) => void };
 
 export function MissionControl({ close, openAgent, setup, openPage }: Props) {
@@ -129,14 +95,10 @@ export function MissionControl({ close, openAgent, setup, openPage }: Props) {
   const [failed, setFailed] = useState(false);
   const [error, setError] = useState("");
   const [tab, setTab] = useState<"agenda" | "pendencias" | "atividade">("pendencias");
-  const [draft, setDraft] = useState("");
-  const [draftArea, setDraftArea] = useState("");
-  const [dragging, setDragging] = useState<string | null>(null);
-  const [over, setOver] = useState<string | null>(null);
-  const [view, setView] = useState<View>(() => {
+  const [newTick, setNewTick] = useState(0);
+  const [view, setView] = useState<TaskView>(() => {
     try {
-      const saved = localStorage.getItem("fos-mission-view");
-      return saved === "lista" || saved === "calendario" || saved === "organograma" ? saved : "quadro";
+      return localStorage.getItem("fos-tasks-view") === "calendario" ? "calendario" : "quadro";
     } catch {
       return "quadro";
     }
@@ -145,9 +107,9 @@ export function MissionControl({ close, openAgent, setup, openPage }: Props) {
   const [page, setPage] = useState<Page>(() => {
     try {
       const saved = localStorage.getItem("fos-mission-page");
-      return saved === "time" || saved === "espaco" ? saved : "meu-dia";
+      return saved === "time" || saved === "espaco" ? saved : "tarefas";
     } catch {
-      return "meu-dia";
+      return "tarefas";
     }
   });
   const pickPage = (next: Page) => {
@@ -156,10 +118,10 @@ export function MissionControl({ close, openAgent, setup, openPage }: Props) {
       localStorage.setItem("fos-mission-page", next);
     } catch {}
   };
-  const pickView = (next: View) => {
+  const pickView = (next: TaskView) => {
     setView(next);
     try {
-      localStorage.setItem("fos-mission-view", next);
+      localStorage.setItem("fos-tasks-view", next);
     } catch {}
   };
 
@@ -187,7 +149,10 @@ export function MissionControl({ close, openAgent, setup, openPage }: Props) {
     try {
       const out = await post(url, body);
       if (out.tasks) setTasks(out.tasks);
+      if (out.warning) setError(out.warning);
     } catch (err) {
+      const tasksBack = (err as { data?: { tasks?: Task[] } }).data?.tasks;
+      if (tasksBack) setTasks(tasksBack);
       setError(err instanceof Error ? err.message : "Não deu certo");
     }
     load();
@@ -196,7 +161,6 @@ export function MissionControl({ close, openAgent, setup, openPage }: Props) {
   const agents = data?.agents ?? [];
   const live = agents.filter((one) => one.openbot);
   const stateOf = (agent?: Agent) => (agent?.openbot ? data?.mission?.agents[agent.openbot.id] : undefined);
-  const agentByKey = (key?: string) => agents.find((one) => one.key === key);
   const agentById = (id: string) => agents.find((one) => one.openbot?.id === id);
   const open = (agent: Agent) => openAgent(agent.owns?.[0] ?? agent.name);
   const areas = useMemo(() => [...new Set(agents.flatMap((one) => one.owns ?? []))], [agents]);
@@ -209,14 +173,20 @@ export function MissionControl({ close, openAgent, setup, openPage }: Props) {
     .flatMap((agent) => (stateOf(agent)?.routines ?? []).map((routine) => ({ agent, routine })))
     .filter((item) => item.routine.active && item.routine.next)
     .sort((a, b) => a.routine.next!.localeCompare(b.routine.next!));
-  const byStatus = (status: Status) => {
-    const list = tasks.filter((one) => one.status === status);
-    return status === "feito" ? list.sort((a, b) => b.doneAt.localeCompare(a.doneAt)).slice(0, 20) : list;
-  };
   const openCount = tasks.filter((one) => one.status !== "feito").length;
-  const review = byStatus("revisao").length;
+  const review = tasks.filter((one) => one.status === "revisao").length;
   const working = live.filter((one) => stateOf(one)?.working).length;
-  const tasksWith = (agent: Agent) => tasks.filter((one) => one.status === "com-agente" && one.run?.agentKey === agent.key).length;
+  const tasksWith = (agent: Agent) => tasks.filter((one) => isBusy(one) && one.run?.agentKey === agent.key).length;
+  // O resumo do quadro: a pilha e o dia ("0 de 3 feitas hoje" conta o que saiu da pilha).
+  const day = todayYmd();
+  const deckCount = tasks.filter((one) => one.status === "pilha").length;
+  const doneToday = tasks.filter((one) => one.status === "feito" && one.doneAt === day).length;
+  const planned = doneToday + tasks.filter((one) => one.status === "a-fazer" || one.status === "fazendo" || one.status === "revisao").length;
+  const loose = tasks.filter((one) => !one.start && one.status !== "feito" && one.status !== "depois" && one.status !== "revisao").length;
+  const taskSummary =
+    view === "calendario"
+      ? `${loose} sem horário · ${tasks.filter((one) => one.start && one.status !== "feito" && one.start.slice(0, 10) === day).length} na agenda hoje`
+      : `${deckCount ? `${deckCount} na pilha` : "Pilha vazia"} · ${doneToday} de ${planned} ${planned === 1 ? "feita" : "feitas"} hoje`;
 
   const problems = data?.setup
     ? [
@@ -235,41 +205,18 @@ export function MissionControl({ close, openAgent, setup, openPage }: Props) {
       ].join("\n")
     : "";
 
-  const add = () => {
-    if (!draft.trim()) return;
-    run("/api/tasks", { title: draft, area: draftArea });
-    setDraft("");
-    setDraftArea("");
+  // Mover no quadro, com a lista mudando na hora (o servidor confirma ou desfaz).
+  const move = (id: string, status: Status) => {
+    setTasks((list) => {
+      const task = list.find((one) => one.id === id);
+      if (!task || isBusy(task)) return list;
+      const moved = { ...task, status, doneAt: status === "feito" ? task.doneAt || day : "" };
+      const rest = list.filter((one) => one.id !== id);
+      return status === "pilha" || status === "depois" ? [...rest, moved] : list.map((one) => (one.id === id ? moved : one));
+    });
+    run("/api/tasks/move", { id, status });
   };
-  const dropOn = (target: string) => {
-    const id = dragging;
-    setDragging(null);
-    setOver(null);
-    if (!id) return;
-    const task = tasks.find((one) => one.id === id);
-    if (!task) return;
-    if (target.startsWith("agent:")) return void run("/api/tasks/assign", { id, agent: target.slice(6) });
-    const status = target as Status;
-    if (task.status === status) return;
-    if (status === "com-agente") run("/api/tasks/assign", { id, agent: "auto" });
-    else if (status !== "revisao") run("/api/tasks/move", { id, status });
-  };
-  const dropProps = (target: string, allowed = true) => ({
-    onDragOver: (event: React.DragEvent) => {
-      if (!dragging || !allowed) return;
-      event.preventDefault();
-      if (over !== target) setOver(target);
-    },
-    onDragLeave: () => over === target && setOver(null),
-    onDrop: () => dropOn(target),
-  });
-
-  const stats: [string, number, string][] = [
-    ["Abertas", openCount, "oklch(0.94 0.006 85)"],
-    ["Trabalhando", working, BLUE],
-    ["Para revisar", review, GOLD],
-    ["Esperando você", waits.length, waits.length ? RED : "oklch(0.94 0.006 85)"],
-  ];
+  const agentKeyOf = (task?: Task) => agents.find((one) => one.name === task?.agent)?.key;
 
   return (
     <div
@@ -283,7 +230,7 @@ export function MissionControl({ close, openAgent, setup, openPage }: Props) {
         <div role="tablist" aria-label="Página" style={css(PANEL + "; display: flex; gap: 2px; padding: 3px; border-radius: 12px")}>
           {(
             [
-              ["meu-dia", "Meu dia"],
+              ["tarefas", "Tarefas"],
               ["espaco", "Espaço"],
               ["time", "Time"],
             ] as const
@@ -301,18 +248,12 @@ export function MissionControl({ close, openAgent, setup, openPage }: Props) {
           ))}
         </div>
         <div style={css("position: absolute; left: 50%; top: 4px; transform: translateX(-50%); text-align: center; pointer-events: none; white-space: nowrap")}>
-          <h2 style={css("margin: 0; font-size: 15px; font-weight: 600; letter-spacing: 0.34em; text-indent: 0.34em; text-transform: uppercase")}>{page === "meu-dia" ? "Meu dia" : page === "espaco" ? "Espaço" : "Time"}</h2>
+          <h2 style={css("margin: 0; font-size: 15px; font-weight: 600; letter-spacing: 0.34em; text-indent: 0.34em; text-transform: uppercase")}>{page === "tarefas" ? "Tarefas" : page === "espaco" ? "Espaço" : "Time"}</h2>
           <div style={css("margin-top: 6px; font-size: 12px; color: oklch(0.68 0.012 268)")}>
             {page === "espaco"
               ? "Peça um app na barra e arrume os cartões como quiser"
-              : page === "meu-dia"
-              ? (() => {
-                  const day = todayYmd();
-                  const done = tasks.filter((one) => one.status === "feito" && one.doneAt === day).length;
-                  const planned = done + tasks.filter((one) => one.status !== "feito" && (one.focus || (one.due && one.due <= day))).length;
-                  const date = new Date().toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" });
-                  return planned ? `${date} · ${done} de ${planned} feitas` : date;
-                })()
+              : page === "tarefas"
+              ? new Date().toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" })
               : [`${openCount} ${openCount === 1 ? "tarefa aberta" : "tarefas abertas"}`, `${working} trabalhando`, review ? `${review} para revisar` : "", waits.length ? `${waits.length} esperando você` : ""].filter(Boolean).join(" · ")}
           </div>
         </div>
@@ -340,19 +281,82 @@ export function MissionControl({ close, openAgent, setup, openPage }: Props) {
 
       {page === "espaco" && <Space openTask={setSelected} changed={load} />}
 
-      {page === "meu-dia" && (
-        <MyDay
-          tasks={tasks}
-          areas={areas}
-          routines={routines}
-          onCreate={(title, area, due) => run("/api/tasks", { title, area, due })}
-          onMove={(id, status) => run("/api/tasks/move", { id, status })}
-          onFocus={(id, focus) => run("/api/tasks/edit", { id, focus })}
-          onSelect={setSelected}
-        />
+      {page === "tarefas" && (
+        <>
+          {/* A chave Quadro | Calendário, o resumo e o "+ Tarefa" */}
+          <div style={css("flex: none; display: flex; align-items: center; gap: 12px")}>
+            <div role="tablist" aria-label="Visão" style={css("display: flex; gap: 2px; padding: 3px; border-radius: 11px; border: 1px solid oklch(1 0 0 / 8%); background: oklch(0.165 0.008 268 / 90%)")}>
+              {TASK_VIEWS.map(([key, label, icon]) => (
+                <button
+                  key={key}
+                  role="tab"
+                  aria-selected={view === key}
+                  className="b-btn"
+                  onClick={() => pickView(key)}
+                  style={css(
+                    `display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border: 0; border-radius: 8px; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; background: ${
+                      view === key ? "oklch(1 0 0 / 10%)" : "transparent"
+                    }; color: ${view === key ? "oklch(0.95 0.006 85)" : MUTED}`,
+                  )}
+                >
+                  <Svg size={13}>
+                    <path d={icon}></path>
+                  </Svg>
+                  {label}
+                </button>
+              ))}
+            </div>
+            <span style={css(`font-size: 10.5px; font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase; color: ${MUTED}`)}>{taskSummary}</span>
+            <button
+              className="b-btn"
+              onClick={() => (view === "calendario" && pickView("quadro"), setNewTick((n) => n + 1))}
+              title="Nova tarefa na pilha"
+              style={css(`margin-left: auto; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 13px; border-radius: 10px; border: 1px solid oklch(1 0 0 / 12%); background: oklch(1 0 0 / 4%); font: inherit; font-size: 10.5px; font-weight: 650; letter-spacing: 0.14em; text-transform: uppercase; color: oklch(0.92 0.008 268); cursor: pointer`)}
+            >
+              <Svg size={13}>
+                <path d="M12 5v14M5 12h14"></path>
+              </Svg>
+              Tarefa
+            </button>
+          </div>
+          {view === "quadro" ? (
+            <TaskBoard
+              tasks={tasks}
+              agents={agents}
+              stateOf={stateOf}
+              newTick={newTick}
+              onCreate={(title, status) => run("/api/tasks", { title, status })}
+              onMove={move}
+              onFlip={() => run("/api/tasks/flip", {})}
+              onDelete={(id) => run("/api/tasks/delete", { id })}
+              onReview={(id, decision, comment) => run("/api/tasks/review", { id, decision, comment })}
+              onRetry={(id) => {
+                const key = agentKeyOf(tasks.find((one) => one.id === id));
+                if (key) run("/api/tasks/assign", { id, agent: key });
+              }}
+              onSelect={setSelected}
+              onOpenAgent={open}
+            />
+          ) : (
+            <TaskCalendar
+              tasks={tasks}
+              agents={agents}
+              onSchedule={(id, start, minutes) => {
+                setTasks((list) => list.map((one) => (one.id === id ? { ...one, start, minutes: minutes ?? one.minutes } : one)));
+                run("/api/tasks/edit", { id, start, ...(minutes ? { minutes } : {}) });
+              }}
+              onUnschedule={(id) => {
+                setTasks((list) => list.map((one) => (one.id === id ? { ...one, start: "" } : one)));
+                run("/api/tasks/edit", { id, start: "" });
+              }}
+              onMove={move}
+              onSelect={setSelected}
+            />
+          )}
+        </>
       )}
 
-      {/* O time: um mascote por agente. Clique abre a conversa; soltar um cartão manda a tarefa. */}
+      {/* O time: um mascote por agente. Clique abre a conversa. */}
       {page === "time" && agents.length > 0 && (
         <section style={css(PANEL + "; flex: none; display: flex; align-items: stretch; gap: 6px; padding: 8px")}>
           {agents.map((agent) => {
@@ -360,8 +364,7 @@ export function MissionControl({ close, openAgent, setup, openPage }: Props) {
             const busy = Boolean(state?.working);
             const asks = waits.filter((one) => one.agent.key === agent.key).length;
             const holding = tasksWith(agent);
-            const target = "agent:" + agent.key;
-            const hot = over === target;
+            const hot = false;
             const color = colorOf(agent);
             return (
               <button
@@ -369,7 +372,6 @@ export function MissionControl({ close, openAgent, setup, openPage }: Props) {
                 className="b-btn m-tile"
                 onClick={() => open(agent)}
                 title={agent.openbot ? "Abrir a conversa com " + agent.name : agent.name + " ainda não está no OpenBot"}
-                {...dropProps(target, Boolean(agent.openbot))}
                 style={css(
                   `position: relative; flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 12px; text-align: left; font: inherit; color: inherit; cursor: pointer; border: 1px ${hot ? "dashed" : "solid"} ${
                     hot ? GOLD : busy ? `color-mix(in oklch, ${color} 35%, transparent)` : "transparent"
@@ -384,7 +386,7 @@ export function MissionControl({ close, openAgent, setup, openPage }: Props) {
                   <span style={css(`display: flex; align-items: center; gap: 5px; margin-top: 3px; font-size: 11.5px; color: ${busy ? "oklch(0.88 0.008 268)" : MUTED}; white-space: nowrap; overflow: hidden`)}>
                     {busy && <span className="c-spin" style={css("flex: none; width: 9px; height: 9px")}></span>}
                     <span style={css("overflow: hidden; text-overflow: ellipsis")}>
-                      {hot ? "Soltar para mandar" : !agent.openbot ? "Fora do OpenBot" : busy ? (state?.step ? plain(state.step) : "Trabalhando…") : holding ? `${holding} na fila` : state?.answer ? "Entregou " + ago(state.answer.at) : "Disponível"}
+                      {!agent.openbot ? "Fora do OpenBot" : busy ? (state?.step ? plain(state.step) : "Trabalhando…") : holding ? `${holding} na fila` : state?.answer ? "Entregou " + ago(state.answer.at) : "Disponível"}
                     </span>
                   </span>
                 </span>
@@ -414,133 +416,7 @@ export function MissionControl({ close, openAgent, setup, openPage }: Props) {
       {page === "time" && (
       <div style={css("flex: 1; min-height: 0; display: flex; gap: 12px")}>
         <div style={css("flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px")}>
-          {/* Três jeitos de ver as mesmas tarefas */}
-          <div style={css("flex: none; display: flex; align-items: center; gap: 10px")}>
-            <div role="tablist" style={css("display: flex; gap: 2px; padding: 3px; border-radius: 11px; border: 1px solid oklch(1 0 0 / 8%); background: oklch(0.165 0.008 268 / 90%)")}>
-              {VIEWS.map(([key, label, icon]) => (
-                <button
-                  key={key}
-                  role="tab"
-                  aria-selected={view === key}
-                  className="b-btn"
-                  onClick={() => pickView(key)}
-                  style={css(
-                    `display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border: 0; border-radius: 8px; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; background: ${
-                      view === key ? "oklch(1 0 0 / 10%)" : "transparent"
-                    }; color: ${view === key ? "oklch(0.95 0.006 85)" : MUTED}`,
-                  )}
-                >
-                  <Svg size={13}>
-                    <path d={icon}></path>
-                  </Svg>
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-        {view === "lista" && <ListView tasks={tasks} areas={areas} agents={agents} onCreate={(title, area, due) => run("/api/tasks", { title, area, due })} onMove={(id, status) => run("/api/tasks/move", { id, status })} onSelect={setSelected} />}
-        {view === "organograma" && <OrgChart agents={agents} org={data?.org ?? null} stateOf={stateOf} onOpen={open} changed={load} />}
-        {view === "calendario" && (
-          <CalendarView
-            tasks={tasks}
-            routines={routines}
-            onCreate={(title, due) => run("/api/tasks", { title, due })}
-            onDue={(id, due) => run("/api/tasks/edit", { id, due })}
-            onSelect={setSelected}
-          />
-        )}
-        {/* O quadro de tarefas */}
-        {view === "quadro" && (
-        <section style={css("flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px")}>
-          {COLUMNS.map((column) => {
-            const list = byStatus(column.key);
-            const hot = over === column.key;
-            return (
-              <div
-                key={column.key}
-                {...dropProps(column.key, column.key !== "revisao")}
-                style={css(
-                  PANEL +
-                    `; position: relative; min-height: 0; display: flex; flex-direction: column; overflow: hidden; ${hot ? `border-color: color-mix(in oklch, ${column.color} 60%, transparent); background: color-mix(in oklch, ${column.color} 6%, oklch(0.165 0.008 268 / 92%))` : ""}`,
-                )}
-              >
-                <div style={css("flex: none; padding: 13px 12px 10px")}>
-                  <div style={css("display: flex; align-items: center; gap: 8px")}>
-                    <span style={css(`width: 7px; height: 7px; border-radius: 99px; background: ${column.color}`)}></span>
-                    <span style={css("font-size: 13px; font-weight: 600")}>{column.title}</span>
-                    <span style={css(`margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px; box-sizing: border-box; display: grid; place-items: center; border-radius: 99px; background: oklch(1 0 0 / 6%); font-size: 11px; font-weight: 600; color: ${list.length ? "oklch(0.88 0.008 268)" : MUTED}`)}>{list.length}</span>
-                  </div>
-                  {column.key === "a-fazer" && (
-                    <form
-                      onSubmit={(event) => {
-                        event.preventDefault();
-                        add();
-                      }}
-                      style={css("margin-top: 10px")}
-                    >
-                      <div style={css("position: relative")}>
-                        <span style={css(`position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: ${MUTED}; display: grid`)}>
-                          <Svg size={14}>
-                            <path d="M12 5v14M5 12h14"></path>
-                          </Svg>
-                        </span>
-                        <input
-                          className="m-input"
-                          value={draft}
-                          onChange={(event) => setDraft(event.target.value)}
-                          placeholder="Nova tarefa"
-                          style={css("width: 100%; box-sizing: border-box; height: 34px; padding: 0 10px 0 31px; border-radius: 9px; border: 1px solid oklch(1 0 0 / 10%); background: oklch(1 0 0 / 3.5%); font: inherit; font-size: 12.5px; color: oklch(0.95 0.006 85); outline: none; transition: border-color 0.15s, background 0.15s")}
-                        />
-                      </div>
-                      {draft && (
-                        <div style={css("display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px")}>
-                          {areas.map((one) => (
-                            <button
-                              type="button"
-                              key={one}
-                              className="b-btn"
-                              onClick={() => setDraftArea((was) => (was === one ? "" : one))}
-                              style={css(
-                                `display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 99px; font: inherit; font-size: 11px; cursor: pointer; border: 1px solid ${draftArea === one ? `var(--area-${one}, ${GOLD})` : "oklch(1 0 0 / 10%)"}; background: ${
-                                  draftArea === one ? `color-mix(in oklch, var(--area-${one}, ${GOLD}) 16%, transparent)` : "transparent"
-                                }; color: ${draftArea === one ? "oklch(0.95 0.006 85)" : MUTED}`,
-                              )}
-                            >
-                              <span style={css(`width: 6px; height: 6px; border-radius: 99px; background: var(--area-${one}, ${GOLD})`)}></span>
-                              {cap(one)}
-                            </button>
-                          ))}
-                          <span style={css(`font-size: 11px; color: ${MUTED}; align-self: center; margin-left: auto`)}>Enter ↵</span>
-                        </div>
-                      )}
-                    </form>
-                  )}
-                </div>
-                <div className="b-scroll" style={css("flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 0 10px 10px; display: flex; flex-direction: column; gap: 8px")}>
-                  {!list.length && <div style={css(`padding: 10px 6px; font-size: 12px; line-height: 1.5; color: ${hot ? GOLD : "oklch(0.5 0.012 268)"}`)}>{hot ? "Soltar aqui" : column.empty}</div>}
-                  {list.map((task) => (
-                    <Card
-                      key={task.id}
-                      task={task}
-                      agents={live}
-                      agent={agentByKey(task.run?.agentKey) ?? agents.find((one) => one.name === task.agent)}
-                      state={stateOf(agentByKey(task.run?.agentKey))}
-                      onDrag={setDragging}
-                      onAssign={(agent) => run("/api/tasks/assign", { id: task.id, agent })}
-                      onMove={(status) => run("/api/tasks/move", { id: task.id, status })}
-                      onDelete={() => run("/api/tasks/delete", { id: task.id })}
-                      onReview={(decision, comment) => run("/api/tasks/review", { id: task.id, decision, comment })}
-                      onOpen={open}
-                      onSelect={() => setSelected(task.id)}
-                    />
-                  ))}
-                </div>
-              </div>
-            );
-          })}
-        </section>
-        )}
+          <OrgChart agents={agents} org={data?.org ?? null} stateOf={stateOf} onOpen={open} changed={load} />
         </div>
 
         {/* Ao lado: o que espera a pessoa, o foco do cérebro e o resto */}
@@ -705,242 +581,21 @@ export function MissionControl({ close, openAgent, setup, openPage }: Props) {
           key={selected}
           task={tasks.find((one) => one.id === selected)!}
           areas={areas}
-          agents={live}
-          agent={(() => {
-            const task = tasks.find((one) => one.id === selected)!;
-            return agentByKey(task.run?.agentKey) ?? agents.find((one) => one.name === task.agent);
-          })()}
+          agents={agents}
+          state={stateOf(agents.find((one) => one.name === tasks.find((t) => t.id === selected)?.agent))}
           close={() => setSelected(null)}
           onSave={(patch) => run("/api/tasks/edit", { id: selected, ...patch })}
-          onAssign={(agent) => run("/api/tasks/assign", { id: selected, agent })}
-          onMove={(status) => run("/api/tasks/move", { id: selected, status })}
+          onRetry={() => {
+            const key = agentKeyOf(tasks.find((one) => one.id === selected));
+            if (key) run("/api/tasks/assign", { id: selected, agent: key });
+          }}
+          onMove={(status) => move(selected, status)}
           onReview={(decision, comment) => run("/api/tasks/review", { id: selected, decision, comment })}
           onDelete={() => (run("/api/tasks/delete", { id: selected }), setSelected(null))}
           onOpen={open}
         />
       )}
     </div>
-  );
-}
-
-type CardProps = {
-  task: Task;
-  agents: Agent[];
-  agent?: Agent;
-  state?: State;
-  onDrag: (id: string | null) => void;
-  onAssign: (agent: string) => void;
-  onMove: (status: Status) => void;
-  onDelete: () => void;
-  onReview: (decision: "approve" | "return", comment?: string) => void;
-  onOpen: (agent: Agent) => void;
-  onSelect: () => void;
-};
-
-// Um cartão do quadro. O que ele oferece depende da coluna: mandar para um agente,
-// acompanhar o trabalho, revisar a entrega ou só mostrar que foi feito.
-function Card({ task, agents, agent, state, onDrag, onAssign, onMove, onDelete, onReview, onOpen, onSelect }: CardProps) {
-  const [picking, setPicking] = useState(false);
-  const [full, setFull] = useState(false);
-  const [comment, setComment] = useState<string | null>(null);
-  const color = agent ? colorOf(agent) : "oklch(0.7 0.012 268)";
-  const areaColor = task.area ? `var(--area-${task.area}, oklch(0.6 0.01 268))` : "oklch(1 0 0 / 14%)";
-  const answer = task.run?.answer ?? "";
-  const done = task.status === "feito";
-  return (
-    <div
-      draggable={!picking && comment === null}
-      onDragStart={(event) => {
-        event.dataTransfer.effectAllowed = "move";
-        onDrag(task.id);
-      }}
-      onDragEnd={() => onDrag(null)}
-      onClick={(event) => !(event.target as HTMLElement).closest("button, input, form, a") && onSelect()}
-      className="m-card"
-      style={css(
-        `flex: none; position: relative; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 10px; background: oklch(1 0 0 / 3.5%); border: 1px solid ${
-          task.status === "com-agente" ? `color-mix(in oklch, ${color} 38%, transparent)` : task.status === "revisao" ? `color-mix(in oklch, ${GOLD} 38%, transparent)` : "oklch(1 0 0 / 7%)"
-        }; cursor: grab; opacity: ${done ? 0.7 : 1}`,
-      )}
-    >
-
-      <div style={css("display: flex; gap: 8px; align-items: flex-start")}>
-        {done && (
-          <span style={css(`flex: none; display: grid; place-items: center; width: 16px; height: 16px; margin-top: 1px; border-radius: 99px; background: ${GREEN}; color: oklch(0.2 0.03 155)`)}>
-            <Svg size={10} weight={3}>
-              <path d="M5 12l5 5 9-10"></path>
-            </Svg>
-          </span>
-        )}
-        <div style={css(`flex: 1; min-width: 0; font-size: 13px; font-weight: 500; line-height: 1.4; color: oklch(0.95 0.006 85); overflow-wrap: anywhere; ${done ? "text-decoration: line-through; text-decoration-color: oklch(1 0 0 / 30%)" : ""}`)}>{task.title}</div>
-        {(task.status === "a-fazer" || done) && (
-          <span className="m-hide" style={css("position: absolute; top: 6px; right: 6px; display: flex; gap: 2px; padding: 2px; border-radius: 9px; background: oklch(0.235 0.01 268); box-shadow: 0 2px 10px oklch(0 0 0 / 35%)")}>
-            {task.status === "a-fazer" && (
-              <IconPill label="Marcar como feita" onClick={() => onMove("feito")}>
-                <path d="M5 12l5 5 9-10"></path>
-              </IconPill>
-            )}
-            {done && (
-              <IconPill label="Reabrir" onClick={() => onMove("a-fazer")}>
-                <path d="M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3"></path>
-              </IconPill>
-            )}
-            <IconPill label="Apagar" onClick={onDelete}>
-              <path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"></path>
-            </IconPill>
-          </span>
-        )}
-      </div>
-
-      {(task.area || task.due || task.notes || (agent && task.status !== "a-fazer")) && (
-        <div style={css(`display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 11px; color: ${MUTED}`)}>
-          {task.area && <Tag color={areaColor}>{cap(task.area)}</Tag>}
-          {task.due && <Tag>Prazo {dayShort(task.due)}</Tag>}
-          {task.notes && (
-            <Tag>
-              <Svg size={11}>
-                <path d={NOTE_ICON}></path>
-              </Svg>
-              Notas
-            </Tag>
-          )}
-          {done && task.doneAt && <Tag>Feito {dayShort(task.doneAt)}</Tag>}
-          {agent && task.status !== "a-fazer" && (
-            <button
-              className="b-btn"
-              onClick={() => onOpen(agent)}
-              title={"Abrir a conversa com " + agent.name}
-              style={css(`display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 7px 0 2px; border-radius: 99px; border: 0; background: oklch(1 0 0 / 5%); font: inherit; font-size: 11px; color: ${color}; cursor: pointer`)}
-            >
-              <Face agent={agent} size={18} working={task.status === "com-agente"} />
-              {agent.name}
-            </button>
-          )}
-        </div>
-      )}
-
-      {task.status === "com-agente" && (
-        <>
-          <div style={css("display: flex; align-items: flex-start; gap: 7px; font-size: 12px; line-height: 1.45; color: oklch(0.78 0.012 268)")}>
-            <span className="c-spin" style={css("margin-top: 3px; flex: none")}></span>
-            <span style={css("display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden")}>
-              {task.run?.status === "queued" ? "Na fila do agente…" : state?.working && state.step ? plain(state.step) : "Trabalhando…"}
-            </span>
-          </div>
-          <div className="m-bar" style={css(`height: 3px; border-radius: 99px; background: oklch(1 0 0 / 6%); --glow: ${color}`)}></div>
-          <button className="b-btn" onClick={() => onMove("a-fazer")} style={css(`align-self: flex-start; border: 0; padding: 0; background: none; font: inherit; font-size: 11px; color: ${MUTED}; cursor: pointer`)}>
-            Tirar do agente
-          </button>
-        </>
-      )}
-
-      {task.status === "revisao" && (
-        <>
-          <div
-            onClick={() => setFull((was) => !was)}
-            title={full ? "Recolher" : "Ler tudo"}
-            style={css(
-              `padding: 8px 10px; border-radius: 8px; background: oklch(1 0 0 / 3.5%); border-left: 2px solid ${color}; font-size: 12px; line-height: 1.5; color: oklch(0.84 0.01 268); cursor: pointer; ${
-                full ? "white-space: pre-wrap; max-height: 260px; overflow-y: auto" : "display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden"
-              }`,
-            )}
-          >
-            {full ? answer : plain(answer) || "O agente terminou sem texto."}
-          </div>
-          {comment === null ? (
-            <div style={css("display: flex; gap: 6px")}>
-              <Pill tone="green" grow onClick={() => onReview("approve")}>
-                Aprovar
-              </Pill>
-              <Pill grow onClick={() => setComment("")}>
-                Devolver
-              </Pill>
-            </div>
-          ) : (
-            <form
-              onSubmit={(event) => {
-                event.preventDefault();
-                onReview("return", comment);
-                setComment(null);
-              }}
-              style={css("display: flex; flex-direction: column; gap: 6px")}
-            >
-              <input
-                autoFocus
-                className="m-input"
-                value={comment}
-                onChange={(event) => setComment(event.target.value)}
-                placeholder="O que ajustar?"
-                style={css("height: 30px; padding: 0 9px; border-radius: 8px; border: 1px solid oklch(1 0 0 / 12%); background: oklch(1 0 0 / 4%); font: inherit; font-size: 12px; color: oklch(0.95 0.006 85); outline: none")}
-              />
-              <div style={css("display: flex; gap: 6px")}>
-                <Pill tone="gold" grow onClick={() => (onReview("return", comment ?? ""), setComment(null))}>
-                  Mandar de volta
-                </Pill>
-                <Pill onClick={() => setComment(null)}>Cancelar</Pill>
-              </div>
-            </form>
-          )}
-        </>
-      )}
-
-      {task.status === "a-fazer" &&
-        (picking ? (
-          <div style={css("display: flex; flex-direction: column; gap: 6px; padding-top: 2px")}>
-            <div style={css("display: flex; align-items: center; justify-content: space-between")}>
-              <span style={css(`font-size: 11px; color: ${MUTED}`)}>Mandar para</span>
-              <button className="b-btn" onClick={() => setPicking(false)} style={css(`border: 0; padding: 0; background: none; font: inherit; font-size: 11px; color: ${MUTED}; cursor: pointer`)}>
-                Cancelar
-              </button>
-            </div>
-            <div style={css("display: flex; flex-wrap: wrap; gap: 5px")}>
-              <button
-                className="b-btn c-act"
-                onClick={() => (setPicking(false), onAssign("auto"))}
-                title={task.area ? "O agente da área " + cap(task.area) : "O agente da Empresa"}
-                style={css(`display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px; border-radius: 99px; border: 1px solid color-mix(in oklch, ${GOLD} 45%, transparent); background: color-mix(in oklch, ${GOLD} 10%, transparent); font: inherit; font-size: 11.5px; font-weight: 600; color: ${GOLD}; cursor: pointer`)}
-              >
-                <Svg size={12}>
-                  <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"></path>
-                </Svg>
-                Automático
-              </button>
-              {agents.map((one) => (
-                <button
-                  key={one.key}
-                  className="b-btn c-act"
-                  onClick={() => (setPicking(false), onAssign(one.key))}
-                  title={one.name}
-                  style={css(`display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 8px 0 3px; border-radius: 99px; border: 1px solid oklch(1 0 0 / 10%); background: transparent; font: inherit; font-size: 11px; color: ${colorOf(one)}; cursor: pointer`)}
-                >
-                  <Face agent={one} size={20} />
-                  {one.name}
-                </button>
-              ))}
-            </div>
-          </div>
-        ) : (
-          <button
-            onClick={() => setPicking(true)}
-            className="b-btn c-act"
-            style={css(`align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; height: 26px; margin-left: -6px; padding: 0 8px; border: 0; border-radius: 7px; background: transparent; font: inherit; font-size: 12px; color: oklch(0.74 0.012 268); cursor: pointer`)}
-          >
-            <Svg size={13}>
-              <path d="M5 12h14M13 6l6 6-6 6"></path>
-            </Svg>
-            Mandar para um agente
-          </button>
-        ))}
-    </div>
-  );
-}
-
-function Tag({ children, color }: { children: React.ReactNode; color?: string }) {
-  return (
-    <span style={css("display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 99px; background: oklch(1 0 0 / 5%); white-space: nowrap")}>
-      {color && <span style={css(`width: 6px; height: 6px; border-radius: 99px; background: ${color}`)}></span>}
-      {children}
-    </span>
   );
 }
 
@@ -962,40 +617,11 @@ function Pill({ children, onClick, tone, grow }: { children: React.ReactNode; on
   );
 }
 
-function IconPill({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
-  return (
-    <button type="button" className="b-btn c-act" aria-label={label} title={label} onClick={onClick} style={css(`display: grid; place-items: center; width: 24px; height: 24px; border: 0; border-radius: 7px; background: transparent; color: ${MUTED}; cursor: pointer`)}>
-      <Svg size={13}>{children}</Svg>
-    </button>
-  );
-}
 
 function Empty({ children }: { children: React.ReactNode }) {
   return <div style={css(`padding: 14px 6px; font-size: 12.5px; color: ${MUTED}`)}>{children}</div>;
 }
 
-// ---------- Datas ----------
-const ymdOf = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-const todayYmd = () => ymdOf(new Date());
-const addDays = (ymd: string, days: number) => {
-  const date = new Date(ymd + "T12:00:00");
-  date.setDate(date.getDate() + days);
-  return ymdOf(date);
-};
-const dueLabel = (ymd: string) => {
-  const today = todayYmd();
-  if (ymd === today) return "Hoje";
-  if (ymd === addDays(today, 1)) return "Amanhã";
-  if (ymd === addDays(today, -1)) return "Ontem";
-  return new Date(ymd + "T12:00:00").toLocaleDateString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit" });
-};
-const STATUS_INFO: Record<Status, [string, string]> = {
-  "a-fazer": ["A fazer", "oklch(0.82 0.01 268)"],
-  "com-agente": ["Com agente", BLUE],
-  revisao: ["Revisão", GOLD],
-  feito: ["Feito", GREEN],
-};
-const areaColorOf = (area: string) => (area ? `var(--area-${area}, oklch(0.6 0.01 268))` : "oklch(1 0 0 / 18%)");
 const FIELD = "box-sizing: border-box; height: 32px; padding: 0 10px; border-radius: 9px; border: 1px solid oklch(1 0 0 / 10%); background: oklch(1 0 0 / 3.5%); font: inherit; font-size: 12.5px; color: oklch(0.95 0.006 85); outline: none; color-scheme: dark";
 
 function AreaChips({ areas, value, onChange }: { areas: string[]; value: string; onChange: (area: string) => void }) {
@@ -1021,340 +647,44 @@ function AreaChips({ areas, value, onChange }: { areas: string[]; value: string;
   );
 }
 
-function Check({ done, onClick }: { done: boolean; onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      className="b-btn"
-      aria-label={done ? "Reabrir" : "Marcar como feita"}
-      title={done ? "Reabrir" : "Marcar como feita"}
-      onClick={onClick}
-      style={css(
-        `flex: none; display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border-radius: 99px; cursor: pointer; border: 1.5px solid ${done ? GREEN : "oklch(1 0 0 / 28%)"}; background: ${done ? GREEN : "transparent"}; color: oklch(0.2 0.03 155)`,
-      )}
-    >
-      {done && (
-        <Svg size={10} weight={3}>
-          <path d="M5 12l5 5 9-10"></path>
-        </Svg>
-      )}
-    </button>
-  );
-}
-
-// ---------- A lista: o to-do simples ----------
-type ListProps = { tasks: Task[]; areas: string[]; agents: Agent[]; onCreate: (title: string, area: string, due: string) => void; onMove: (id: string, status: Status) => void; onSelect: (id: string) => void };
-
-function ListView({ tasks, areas, agents, onCreate, onMove, onSelect }: ListProps) {
-  const [title, setTitle] = useState("");
-  const [due, setDue] = useState("");
-  const [area, setArea] = useState("");
-  const [allDone, setAllDone] = useState(false);
-  const today = todayYmd();
-  const open = tasks.filter((one) => one.status !== "feito");
-  const groups: [string, Task[], string][] = [
-    ["Atrasadas", open.filter((one) => one.due && one.due < today), RED],
-    ["Hoje", open.filter((one) => one.due === today), GOLD],
-    ["Próximas", open.filter((one) => one.due > today).sort((a, b) => a.due.localeCompare(b.due)), "oklch(0.86 0.008 268)"],
-    ["Sem data", open.filter((one) => !one.due), MUTED],
-  ];
-  const done = tasks.filter((one) => one.status === "feito").sort((a, b) => b.doneAt.localeCompare(a.doneAt));
-  const add = () => {
-    if (!title.trim()) return;
-    onCreate(title.trim(), area, due);
-    setTitle("");
-  };
-  const row = (task: Task) => {
-    const agent = agents.find((one) => one.key === task.run?.agentKey || one.name === task.agent);
-    const late = Boolean(task.due) && task.due < today && task.status !== "feito";
-    const finished = task.status === "feito";
-    return (
-      <div
-        key={task.id}
-        className="m-card"
-        onClick={(event) => !(event.target as HTMLElement).closest("button") && onSelect(task.id)}
-        style={css("display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 10px; border: 1px solid transparent; cursor: pointer")}
-      >
-        <Check done={finished} onClick={() => onMove(task.id, finished ? "a-fazer" : "feito")} />
-        <span style={css(`flex: 1; min-width: 0; font-size: 13.5px; line-height: 1.4; color: ${finished ? MUTED : "oklch(0.95 0.006 85)"}; ${finished ? "text-decoration: line-through" : ""}`)}>{task.title}</span>
-        <span style={css(`flex: none; display: flex; align-items: center; gap: 6px; font-size: 11px; color: ${MUTED}`)}>
-          {task.notes && (
-            <span title="Tem notas" style={css("display: grid")}>
-              <Svg size={13}>
-                <path d={NOTE_ICON}></path>
-              </Svg>
-            </span>
-          )}
-          {(task.status === "com-agente" || task.status === "revisao") && (
-            <Tag color={STATUS_INFO[task.status][1]}>
-              {agent && <Face agent={agent} size={16} working={task.status === "com-agente"} />}
-              {STATUS_INFO[task.status][0]}
-            </Tag>
-          )}
-          {task.area && <Tag color={areaColorOf(task.area)}>{cap(task.area)}</Tag>}
-          {task.due && <span style={css(`min-width: 64px; text-align: right; color: ${late ? RED : MUTED}`)}>{dueLabel(task.due)}</span>}
-        </span>
-      </div>
-    );
-  };
-  return (
-    <section style={css(PANEL + "; flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden")}>
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          add();
-        }}
-        style={css("flex: none; display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border-bottom: 1px solid oklch(1 0 0 / 7%)")}
-      >
-        <div style={css("display: flex; gap: 8px")}>
-          <input className="m-input" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="O que precisa ser feito?" style={css(FIELD + "; flex: 1; min-width: 0; height: 36px; font-size: 13.5px")} />
-          <input className="m-input" type="date" value={due} onChange={(event) => setDue(event.target.value)} title="Prazo" style={css(FIELD + "; width: 140px; height: 36px")} />
-          <button type="submit" className="b-btn" style={css("height: 36px; padding: 0 16px; border: 0; border-radius: 9px; background: oklch(0.82 0.15 85); color: oklch(0.2 0.02 85); font: inherit; font-size: 12.5px; font-weight: 650; cursor: pointer")}>
-            Adicionar
-          </button>
-        </div>
-        {title && <AreaChips areas={areas} value={area} onChange={setArea} />}
-      </form>
-      <div className="b-scroll" style={css("flex: 1; min-height: 0; overflow-y: auto; padding: 8px 10px 14px")}>
-        {!tasks.length && <Empty>Nenhuma tarefa ainda. Escreva a primeira acima.</Empty>}
-        {groups.map(([label, list, color]) =>
-          list.length ? (
-            <div key={label} style={css("margin-bottom: 8px")}>
-              <div style={css(LABEL + `; display: flex; gap: 8px; padding: 10px 12px 4px; color: ${color}`)}>
-                {label}
-                <span style={css(`color: ${MUTED}; letter-spacing: 0`)}>{list.length}</span>
-              </div>
-              {list.map(row)}
-            </div>
-          ) : null,
-        )}
-        {done.length > 0 && (
-          <div>
-            <button className="b-btn" onClick={() => setAllDone((was) => !was)} style={css(LABEL + `; display: flex; gap: 8px; padding: 10px 12px 4px; border: 0; background: none; cursor: pointer; color: ${GREEN}`)}>
-              Concluídas <span style={css(`color: ${MUTED}; letter-spacing: 0`)}>{done.length}</span>
-              {done.length > 5 && <span style={css(`color: ${MUTED}; letter-spacing: 0; text-transform: none; font-weight: 400`)}>{allDone ? "· recolher" : "· ver todas"}</span>}
-            </button>
-            {(allDone ? done : done.slice(0, 5)).map(row)}
-          </div>
-        )}
-      </div>
-    </section>
-  );
-}
-
-// ---------- O calendário: as tarefas pelo prazo e as rotinas pela próxima execução ----------
-type CalendarProps = {
-  tasks: Task[];
-  routines: { agent: Agent; routine: Routine }[];
-  onCreate: (title: string, due: string) => void;
-  onDue: (id: string, due: string) => void;
-  onSelect: (id: string) => void;
-};
-
-function CalendarView({ tasks, routines, onCreate, onDue, onSelect }: CalendarProps) {
-  const [month, setMonth] = useState(() => {
-    const now = new Date();
-    return new Date(now.getFullYear(), now.getMonth(), 1);
-  });
-  const today = todayYmd();
-  // O dia escolhido abre na coluna da direita: as tarefas dele e um campo para criar.
-  const [day, setDay] = useState(today);
-  const [draft, setDraft] = useState("");
-  const [moving, setMoving] = useState<string | null>(null);
-  const [overDay, setOverDay] = useState<string | null>(null);
-  const lead = (month.getDay() + 6) % 7;
-  const start = new Date(month.getFullYear(), month.getMonth(), 1 - lead);
-  const length = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
-  const weeks = Math.ceil((lead + length) / 7);
-  const days = Array.from({ length: weeks * 7 }, (_, i) => new Date(start.getFullYear(), start.getMonth(), start.getDate() + i));
-  const undated = tasks.filter((one) => !one.due && one.status !== "feito");
-  const dayTasks = tasks.filter((one) => one.due === day);
-  const dayRuns = routines.filter((one) => one.routine.next && ymdOf(new Date(one.routine.next)) === day);
-  const drop = (due: string) => {
-    if (moving) onDue(moving, due);
-    setMoving(null);
-    setOverDay(null);
-  };
-  const chip = (task: Task, big = false) => (
-    <button
-      key={task.id}
-      draggable
-      onDragStart={() => setMoving(task.id)}
-      onDragEnd={() => (setMoving(null), setOverDay(null))}
-      className="b-btn c-act"
-      onClick={() => onSelect(task.id)}
-      title={task.title}
-      style={css(
-        `flex: none; display: flex; align-items: center; gap: ${big ? 9 : 5}px; width: 100%; min-height: ${big ? 32 : 18}px; padding: ${big ? "4px 8px" : "1px 5px"}; border: 0; border-radius: ${big ? 8 : 5}px; text-align: left; font: inherit; font-size: ${big ? 12.5 : 11}px; cursor: pointer; background: ${
-          big ? "transparent" : `color-mix(in oklch, ${areaColorOf(task.area)} 16%, oklch(1 0 0 / 3%))`
-        }; color: ${task.status === "feito" ? MUTED : "oklch(0.93 0.008 268)"}; ${task.status === "feito" ? "text-decoration: line-through" : ""}`,
-      )}
-    >
-      <span style={css(`flex: none; width: ${big ? 7 : 5}px; height: ${big ? 7 : 5}px; border-radius: 99px; background: ${big ? areaColorOf(task.area) : STATUS_INFO[task.status][1]}`)}></span>
-      <span style={css(`white-space: nowrap; overflow: hidden; text-overflow: ellipsis; ${big ? "white-space: normal" : ""}`)}>{task.title}</span>
-    </button>
-  );
-  const step = (by: number) => setMonth(new Date(month.getFullYear(), month.getMonth() + by, 1));
-  const dayName = new Date(day + "T12:00:00").toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" });
-  return (
-    <section style={css("flex: 1; min-height: 0; display: flex; gap: 10px")}>
-      <div style={css(PANEL + "; flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden")}>
-        <div style={css("flex: none; display: flex; align-items: center; gap: 6px; padding: 8px 12px")}>
-          <span style={css("font-size: 13px; font-weight: 600; min-width: 130px")}>
-            {cap(month.toLocaleDateString("pt-BR", { month: "long" }))} de {month.getFullYear()}
-          </span>
-          <IconPill label="Mês anterior" onClick={() => step(-1)}>
-            <path d="M15 6l-6 6 6 6"></path>
-          </IconPill>
-          <IconPill label="Próximo mês" onClick={() => step(1)}>
-            <path d="M9 6l6 6-6 6"></path>
-          </IconPill>
-          <button
-            className="b-btn c-act"
-            onClick={() => (setMonth(new Date(new Date().getFullYear(), new Date().getMonth(), 1)), setDay(today))}
-            style={css(`height: 26px; padding: 0 9px; border: 0; border-radius: 7px; background: oklch(1 0 0 / 6%); font: inherit; font-size: 12px; color: ${MUTED}; cursor: pointer`)}
-          >
-            Hoje
-          </button>
-        </div>
-        <div style={css("flex: none; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; padding: 0 8px")}>
-          {["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"].map((one) => (
-            <span key={one} style={css(`padding: 0 6px 4px; font-size: 11.5px; color: ${MUTED}`)}>
-              {one}
-            </span>
-          ))}
-        </div>
-        <div style={css(`flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); grid-template-rows: repeat(${weeks}, minmax(0, 1fr)); gap: 3px; padding: 0 8px 8px`)}>
-          {days.map((date) => {
-            const ymd = ymdOf(date);
-            const inMonth = date.getMonth() === month.getMonth();
-            const list = tasks.filter((one) => one.due === ymd);
-            const runs = routines.filter((one) => one.routine.next && ymdOf(new Date(one.routine.next)) === ymd).length;
-            const shown = list.slice(0, 2);
-            const rest = list.length - shown.length;
-            const hot = overDay === ymd;
-            const picked = day === ymd;
-            return (
-              <div
-                key={ymd}
-                role="button"
-                tabIndex={0}
-                aria-label={date.toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" })}
-                onDragOver={(event) => {
-                  if (!moving) return;
-                  event.preventDefault();
-                  if (overDay !== ymd) setOverDay(ymd);
-                }}
-                onDrop={() => drop(ymd)}
-                onClick={(event) => !(event.target as HTMLElement).closest("button") && setDay(ymd)}
-                onKeyDown={(event) => (event.key === "Enter" || event.key === " ") && (event.preventDefault(), setDay(ymd))}
-                className="c-row"
-                style={css(
-                  `min-height: 0; display: flex; flex-direction: column; gap: 2px; padding: 4px; border-radius: 8px; overflow: hidden; cursor: pointer; border: 1px ${hot ? "dashed" : "solid"} ${
-                    hot ? GOLD : picked ? "oklch(1 0 0 / 28%)" : "oklch(1 0 0 / 4%)"
-                  }; background: ${hot ? `color-mix(in oklch, ${GOLD} 8%, transparent)` : picked ? "oklch(1 0 0 / 6%)" : inMonth ? "oklch(1 0 0 / 2%)" : "transparent"}; opacity: ${inMonth ? 1 : 0.4}`,
-                )}
-              >
-                <span style={css("flex: none; display: flex; align-items: center; gap: 4px")}>
-                  <span
-                    style={css(
-                      `display: grid; place-items: center; min-width: 19px; height: 19px; padding: 0 4px; box-sizing: border-box; border-radius: 99px; font-size: 11px; font-weight: 600; ${
-                        ymd === today ? `background: ${GOLD}; color: oklch(0.2 0.02 85)` : `color: ${ymd < today ? MUTED : "oklch(0.88 0.008 268)"}`
-                      }`,
-                    )}
-                  >
-                    {date.getDate()}
-                  </span>
-                  {runs > 0 && <span title={`${runs} rotina${runs > 1 ? "s" : ""}`} style={css(`width: 5px; height: 5px; border-radius: 99px; background: ${MUTED}`)}></span>}
-                </span>
-                {shown.map((task) => chip(task))}
-                {rest > 0 && <span style={css(`flex: none; padding: 0 5px; font-size: 10.5px; color: ${MUTED}`)}>+{rest}</span>}
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      <aside
-        style={css(PANEL + `; flex: none; width: 240px; display: flex; flex-direction: column; overflow: hidden`)}
-      >
-        <div style={css("flex: none; padding: 12px 14px 8px")}>
-          <div style={css("font-size: 13px; font-weight: 600")}>{cap(dayName)}</div>
-          <div style={css(`margin-top: 2px; font-size: 12px; color: ${MUTED}`)}>{day === today ? "Hoje" : dueLabel(day)}</div>
-        </div>
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (draft.trim()) onCreate(draft.trim(), day);
-            setDraft("");
-          }}
-          style={css("flex: none; padding: 0 10px 8px")}
-        >
-          <input key={day} autoFocus className="m-input" value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="Nova tarefa para este dia" style={css(FIELD + "; width: 100%")} />
-        </form>
-        <div className="b-scroll" style={css("flex: 1; min-height: 0; overflow-y: auto; padding: 0 6px 10px")}>
-          {dayTasks.map((task) => chip(task, true))}
-          {dayRuns.map(({ agent, routine }) => (
-            <div key={agent.key + routine.name} style={css(`display: flex; align-items: center; gap: 9px; padding: 6px 8px; font-size: 12.5px; color: ${MUTED}`)}>
-              <Svg size={12}>
-                <path d="M12 7v5l3 2M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z"></path>
-              </Svg>
-              <span style={css("flex: 1; min-width: 0")}>
-                {hour(routine.next!)} · {routine.name}
-              </span>
-            </div>
-          ))}
-          {!dayTasks.length && !dayRuns.length && <div style={css(`padding: 4px 8px; font-size: 12px; color: oklch(0.5 0.012 268)`)}>Nada neste dia.</div>}
-
-          <div
-            onDragOver={(event) => {
-              if (!moving) return;
-              event.preventDefault();
-              if (overDay !== "") setOverDay("");
-            }}
-            onDrop={() => drop("")}
-            style={css(`margin-top: 14px; padding: 6px 2px; border-radius: 9px; border: 1px ${overDay === "" ? `dashed ${GOLD}` : "solid transparent"}`)}
-          >
-            <div style={css(`padding: 0 6px 4px; font-size: 12px; font-weight: 500; color: oklch(0.74 0.012 268)`)}>Sem data · {undated.length}</div>
-            {undated.map((task) => chip(task, true))}
-            {!undated.length && <div style={css(`padding: 2px 6px; font-size: 12px; color: oklch(0.5 0.012 268)`)}>Arraste uma tarefa do calendário para cá para tirar a data.</div>}
-          </div>
-        </div>
-      </aside>
-    </section>
-  );
-}
 
 // ---------- O detalhe de uma tarefa: tudo editável, salvo direto no cérebro ----------
-type Patch = Partial<{ title: string; area: string; due: string; project: string; notes: string }>;
+// "Quem faz" liga a tarefa a um agente (ou à própria pessoa). O agente só é acionado
+// quando a tarefa entra em Fazendo. "Agenda" põe a tarefa num bloco do calendário,
+// que vira um evento no Google Agenda.
 type DetailProps = {
   task: Task;
   areas: string[];
   agents: Agent[];
-  agent?: Agent;
+  state?: AgentState;
   close: () => void;
-  onSave: (patch: Patch) => void;
-  onAssign: (agent: string) => void;
+  onSave: (patch: TaskPatch) => void;
+  onRetry: () => void;
   onMove: (status: Status) => void;
   onReview: (decision: "approve" | "return", comment?: string) => void;
   onDelete: () => void;
   onOpen: (agent: Agent) => void;
 };
+const MOVES: Status[] = ["pilha", "a-fazer", "fazendo", "revisao", "feito", "depois"];
+const DURATIONS = [15, 30, 45, 60, 90, 120, 180];
 
-function TaskDetail({ task, areas, agents, agent, close, onSave, onAssign, onMove, onReview, onDelete, onOpen }: DetailProps) {
+function TaskDetail({ task, areas, agents, state, close, onSave, onRetry, onMove, onReview, onDelete, onOpen }: DetailProps) {
   const [title, setTitle] = useState(task.title);
   const [project, setProject] = useState(task.project);
   const [notes, setNotes] = useState(task.notes);
   const [saved, setSaved] = useState(false);
   const [comment, setComment] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
-  const save = (patch: Patch) => {
+  const agent = task.agent ? agents.find((one) => one.name === task.agent) : undefined;
+  const busy = isBusy(task);
+  const stuck = isStuck(task);
+  const save = (patch: TaskPatch) => {
     onSave(patch);
     setSaved(true);
     window.setTimeout(() => setSaved(false), 1500);
   };
   const flush = () => {
-    const patch: Patch = {};
+    const patch: TaskPatch = {};
     if (title.trim() && title !== task.title) patch.title = title;
     if (project !== task.project) patch.project = project;
     if (notes !== task.notes) patch.notes = notes;
@@ -1375,14 +705,33 @@ function TaskDetail({ task, areas, agents, agent, close, onSave, onAssign, onMov
   });
   const [label, color] = STATUS_INFO[task.status];
   const answer = task.run?.answer ?? "";
+  const date = task.start.slice(0, 10);
+  const time = task.start.slice(11);
   const field = (name: string, child: React.ReactNode) => (
-    <div style={css("display: grid; grid-template-columns: 70px 1fr; align-items: center; gap: 10px; min-height: 32px")}>
+    <div style={css("display: grid; grid-template-columns: 76px 1fr; align-items: center; gap: 10px; min-height: 32px")}>
       <span style={css(`font-size: 12px; color: ${MUTED}`)}>{name}</span>
       <div style={css("min-width: 0")}>{child}</div>
     </div>
   );
+  const who = (key: string, name: string, on: boolean, onClick: () => void, face?: React.ReactNode, tone = "oklch(0.9 0.008 268)") => (
+    <button
+      key={key}
+      type="button"
+      className="b-btn c-act"
+      disabled={busy}
+      onClick={onClick}
+      style={css(
+        `display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px 0 ${face ? 3 : 10}px; border-radius: 99px; font: inherit; font-size: 12px; cursor: ${busy ? "default" : "pointer"}; border: 1px solid ${on ? `color-mix(in oklch, ${tone} 60%, transparent)` : "oklch(1 0 0 / 10%)"}; background: ${
+          on ? `color-mix(in oklch, ${tone} 14%, transparent)` : "transparent"
+        }; color: ${on ? tone : MUTED}; opacity: ${busy && !on ? 0.5 : 1}`,
+      )}
+    >
+      {face}
+      {name}
+    </button>
+  );
   return (
-    <div onMouseDown={(event) => event.target === event.currentTarget && shut()} style={css("position: absolute; inset: 0; z-index: 5; background: oklch(0.08 0.006 268 / 45%); animation: b-fade 0.15s ease-out")}>
+    <div onMouseDown={(event) => event.target === event.currentTarget && shut()} style={css("position: absolute; inset: 0; z-index: 40; background: oklch(0.08 0.006 268 / 45%); animation: b-fade 0.15s ease-out")}>
       <section
         role="dialog"
         aria-label={"Tarefa: " + task.title}
@@ -1411,8 +760,95 @@ function TaskDetail({ task, areas, agents, agent, close, onSave, onAssign, onMov
             style={css("flex: none; width: 100%; min-height: 52px; box-sizing: border-box; resize: none; border: 0; padding: 2px 0; background: transparent; font: inherit; font-size: 18px; font-weight: 600; line-height: 1.35; color: oklch(0.96 0.006 85); outline: none")}
           />
 
+          <div>
+            <div style={css(LABEL + "; margin-bottom: 8px")}>Quem faz</div>
+            <div style={css("display: flex; flex-wrap: wrap; gap: 6px")}>
+              {who("eu", "Eu", !task.agent, () => task.agent && save({ agent: "" }))}
+              {agents.map((one) =>
+                who(one.key, one.name, task.agent === one.name, () => task.agent !== one.name && save({ agent: one.name }), <Face agent={one} size={22} working={busy && task.agent === one.name} />, colorOf(one)),
+              )}
+              {task.agent && !agent && <span style={css(`align-self: center; font-size: 12px; color: ${RED}`)}>“{task.agent}” não está no time</span>}
+            </div>
+            <div style={css(`margin-top: 8px; font-size: 12px; line-height: 1.5; color: ${MUTED}`)}>
+              {busy
+                ? (task.run?.status === "queued" ? "Na fila do agente…" : state?.working && state.step ? plain(state.step) : "O agente está trabalhando nisso.") + " A tarefa volta sozinha para a Revisão."
+                : agent
+                ? task.status === "fazendo"
+                  ? stuck
+                    ? "A última entrega não terminou."
+                    : "Em Fazendo com " + agent.name + "."
+                  : agent.name + " começa quando a tarefa entrar em Fazendo." + (agent.openbot ? "" : " Ele ainda não está no OpenBot.")
+                : "Sem agente, a tarefa é sua: mova pelo quadro como quiser."}
+            </div>
+            {(stuck || (agent && !busy && task.status !== "fazendo" && task.status !== "feito")) && (
+              <div style={css("display: flex; gap: 6px; margin-top: 8px")}>
+                {stuck ? <Pill tone="gold" onClick={onRetry}>Tentar de novo</Pill> : <Pill tone="gold" onClick={() => (flush(), onMove("fazendo"))}>Mover para Fazendo</Pill>}
+                {agent && (
+                  <Pill onClick={() => onOpen(agent)}>Abrir conversa</Pill>
+                )}
+              </div>
+            )}
+          </div>
+
           <div style={css("display: flex; flex-direction: column; gap: 6px")}>
+            {field(
+              "Etapa",
+              <select className="m-input" value={task.status} disabled={busy} onChange={(event) => onMove(event.target.value as Status)} style={css(FIELD + "; width: 170px")}>
+                {MOVES.map((one) => (
+                  <option key={one} value={one}>
+                    {STATUS_INFO[one][0]}
+                  </option>
+                ))}
+              </select>,
+            )}
             {field("Área", <AreaChips areas={areas} value={task.area} onChange={(area) => save({ area })} />)}
+            {field(
+              "Agenda",
+              <div style={css("display: flex; flex-wrap: wrap; align-items: center; gap: 6px")}>
+                <input
+                  className="m-input"
+                  type="date"
+                  value={date}
+                  onChange={(event) => event.target.value && save({ start: `${event.target.value} ${time || "09:00"}` })}
+                  style={css(FIELD + "; width: 138px")}
+                />
+                <input
+                  className="m-input"
+                  type="time"
+                  step={900}
+                  value={time}
+                  onChange={(event) => event.target.value && save({ start: `${date || todayYmd()} ${event.target.value}` })}
+                  style={css(FIELD + "; width: 92px")}
+                />
+                {task.start && (
+                  <>
+                    <select className="m-input" value={task.minutes} onChange={(event) => save({ minutes: Number(event.target.value) })} style={css(FIELD + "; width: 80px")}>
+                      {[...new Set([...DURATIONS, task.minutes])].sort((a, b) => a - b).map((one) => (
+                        <option key={one} value={one}>
+                          {one < 60 ? one + " min" : one % 60 ? `${Math.floor(one / 60)}h${one % 60}` : one / 60 + "h"}
+                        </option>
+                      ))}
+                    </select>
+                    <button className="b-btn" onClick={() => save({ start: "" })} title="Tirar da agenda (apaga o evento no Google)" style={css(`border: 0; padding: 0 4px; background: none; font: inherit; font-size: 12px; color: ${MUTED}; cursor: pointer`)}>
+                      Tirar
+                    </button>
+                  </>
+                )}
+                {!task.start && (
+                  <button
+                    className="b-btn"
+                    onClick={() => {
+                      const at = Math.ceil(Date.now() / (15 * 60000)) * 15 * 60000;
+                      save({ start: startText(at), minutes: 30 });
+                    }}
+                    style={css(`border: 0; padding: 0 4px; background: none; font: inherit; font-size: 12px; color: ${GOLD}; cursor: pointer`)}
+                  >
+                    Agora, 30 min
+                  </button>
+                )}
+              </div>,
+            )}
+            {task.start && field("", <span style={css(`font-size: 11.5px; color: ${MUTED}`)}>{slotLabel(task.start)} até {new Date(startMs(task.start) + task.minutes * 60000).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })} · vira evento no Google Agenda</span>)}
             {field(
               "Prazo",
               <div style={css("display: flex; align-items: center; gap: 8px")}>
@@ -1421,17 +857,6 @@ function TaskDetail({ task, areas, agents, agent, close, onSave, onAssign, onMov
               </div>,
             )}
             {field("Projeto", <input className="m-input" value={project} onChange={(event) => setProject(event.target.value)} onBlur={flush} placeholder="Ex.: Turma 2" style={css(FIELD + "; width: 100%")} />)}
-            {field(
-              "Agente",
-              agent && task.status !== "a-fazer" ? (
-                <button className="b-btn" onClick={() => onOpen(agent)} style={css(`display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px 0 3px; border-radius: 99px; border: 0; background: oklch(1 0 0 / 5%); font: inherit; font-size: 12px; color: ${colorOf(agent)}; cursor: pointer`)}>
-                  <Face agent={agent} size={22} working={task.status === "com-agente"} />
-                  {agent.name} · abrir conversa
-                </button>
-              ) : (
-                <span style={css(`font-size: 12px; color: ${MUTED}`)}>Ninguém ainda</span>
-              ),
-            )}
             {field(
               "Criada",
               <span style={css(`font-size: 12px; color: ${MUTED}`)}>
@@ -1453,39 +878,6 @@ function TaskDetail({ task, areas, agents, agent, close, onSave, onAssign, onMov
             />
           </div>
 
-          {task.status === "a-fazer" && (
-            <div>
-              <div style={css(LABEL + "; margin-bottom: 8px")}>Mandar para um agente</div>
-              <div style={css("display: flex; flex-wrap: wrap; gap: 6px")}>
-                <button
-                  className="b-btn c-act"
-                  onClick={() => (flush(), onAssign("auto"))}
-                  style={css(`display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 11px; border-radius: 99px; border: 1px solid color-mix(in oklch, ${GOLD} 45%, transparent); background: color-mix(in oklch, ${GOLD} 10%, transparent); font: inherit; font-size: 12px; font-weight: 600; color: ${GOLD}; cursor: pointer`)}
-                >
-                  Automático
-                </button>
-                {agents.map((one) => (
-                  <button
-                    key={one.key}
-                    className="b-btn c-act"
-                    onClick={() => (flush(), onAssign(one.key))}
-                    style={css(`display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 10px 0 4px; border-radius: 99px; border: 1px solid oklch(1 0 0 / 10%); background: transparent; font: inherit; font-size: 12px; color: ${colorOf(one)}; cursor: pointer`)}
-                  >
-                    <Face agent={one} size={22} />
-                    {one.name}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {task.status === "com-agente" && (
-            <div style={css(`display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 10px; background: color-mix(in oklch, ${BLUE} 8%, transparent); font-size: 12.5px; color: oklch(0.86 0.008 268)`)}>
-              <span className="c-spin"></span>
-              {task.run?.status === "queued" ? "Na fila do agente…" : "O agente está trabalhando nisso."}
-            </div>
-          )}
-
           {answer && (
             <div>
               <div style={css(LABEL + "; margin-bottom: 6px")}>Entrega do agente</div>
@@ -1494,6 +886,8 @@ function TaskDetail({ task, areas, agents, agent, close, onSave, onAssign, onMov
           )}
 
           {task.status === "revisao" &&
+            task.agent &&
+            task.run &&
             (comment === null ? (
               <div style={css("display: flex; gap: 6px")}>
                 <Pill tone="green" grow onClick={() => onReview("approve")}>
@@ -1520,16 +914,18 @@ function TaskDetail({ task, areas, agents, agent, close, onSave, onAssign, onMov
           {task.status === "feito" ? (
             <Pill onClick={() => onMove("a-fazer")}>Reabrir</Pill>
           ) : (
-            <Pill tone="green" onClick={() => (flush(), onMove("feito"))}>
-              Marcar como feita
-            </Pill>
+            !busy && (
+              <Pill tone="green" onClick={() => (flush(), onMove("feito"))}>
+                Marcar como feita
+              </Pill>
+            )
           )}
-          {task.status === "com-agente" && <Pill onClick={() => onMove("a-fazer")}>Tirar do agente</Pill>}
           <button
             className="b-btn"
+            disabled={busy}
             onClick={() => (confirm ? onDelete() : setConfirm(true))}
             onBlur={() => setConfirm(false)}
-            style={css(`margin-left: auto; height: 28px; padding: 0 10px; border-radius: 8px; border: 1px solid ${confirm ? RED : "transparent"}; background: ${confirm ? `color-mix(in oklch, ${RED} 14%, transparent)` : "transparent"}; font: inherit; font-size: 12px; color: ${RED}; cursor: pointer`)}
+            style={css(`margin-left: auto; height: 28px; padding: 0 10px; border-radius: 8px; border: 1px solid ${confirm ? RED : "transparent"}; background: ${confirm ? `color-mix(in oklch, ${RED} 14%, transparent)` : "transparent"}; font: inherit; font-size: 12px; color: ${RED}; cursor: ${busy ? "default" : "pointer"}; opacity: ${busy ? 0.4 : 1}`)}
           >
             {confirm ? "Clique de novo para apagar" : "Apagar"}
           </button>
@@ -1539,316 +935,12 @@ function TaskDetail({ task, areas, agents, agent, close, onSave, onAssign, onMov
   );
 }
 
-
-// ---------- Meu dia: a página da pessoa, no jeito calmo do mapa ----------
-// Uma coluna no centro (anotar, foco, hoje, depois) e dois painéis pequenos nos cantos
-// (prioridades; semana e diário). O diário fica em memory/diario/AAAA-MM-DD.md.
-type Journal = { date: string; notes: string; priorities: { updated: string; items: { title: string; detail: string }[] } };
-type MyDayProps = {
-  tasks: Task[];
-  areas: string[];
-  routines: { agent: Agent; routine: Routine }[];
-  onCreate: (title: string, area: string, due: string) => void;
-  onMove: (id: string, status: Status) => void;
-  onFocus: (id: string, focus: boolean) => void;
-  onSelect: (id: string) => void;
-};
-
-const STAR = "M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z";
-const SOFT = "oklch(0.74 0.012 268)";
-const FAINT = "oklch(0.5 0.012 268)";
-
-function Star({ on, onClick, hide }: { on: boolean; onClick: () => void; hide?: boolean }) {
+// Um botão de ícone pequeno (usado na ficha do agente).
+function IconPill({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
   return (
-    <button
-      type="button"
-      className={"b-btn c-act" + (hide && !on ? " m-hide" : "")}
-      aria-label={on ? "Tirar do foco" : "Colocar no foco"}
-      title={on ? "Tirar do foco" : "Colocar no foco"}
-      onClick={onClick}
-      style={css(`flex: none; display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 7px; background: transparent; cursor: pointer; color: ${on ? GOLD : SOFT}`)}
-    >
-      <svg width={14} height={14} viewBox="0 0 24 24" fill={on ? "currentColor" : "none"} stroke="currentColor" strokeWidth={1.8} strokeLinejoin="round">
-        <path d={STAR}></path>
-      </svg>
+    <button type="button" className="b-btn c-act" aria-label={label} title={label} onClick={onClick} style={css(`display: grid; place-items: center; width: 24px; height: 24px; border: 0; border-radius: 7px; background: transparent; color: ${MUTED}; cursor: pointer`)}>
+      <Svg size={13}>{children}</Svg>
     </button>
-  );
-}
-
-function PanelHead({ icon, title, right }: { icon: string; title: string; right?: React.ReactNode }) {
-  return (
-    <div style={css("display: flex; align-items: center; gap: 8px; height: 42px; padding: 0 10px 0 13px")}>
-      <span style={css(`display: grid; color: ${SOFT}`)}>
-        <Svg size={15}>
-          <path d={icon}></path>
-        </Svg>
-      </span>
-      <h3 style={css("flex: 1; margin: 0; font-size: 13px; font-weight: 600")}>{title}</h3>
-      {right}
-    </div>
-  );
-}
-
-function MyDay({ tasks, areas, routines, onCreate, onMove, onFocus, onSelect }: MyDayProps) {
-  const [journal, setJournal] = useState<Journal | null>(null);
-  const [notes, setNotes] = useState("");
-  const [saving, setSaving] = useState<"" | "salvando" | "salvo">("");
-  const [title, setTitle] = useState("");
-  const [area, setArea] = useState("");
-  const [forToday, setForToday] = useState(true);
-  const [later, setLater] = useState(false);
-  const [doneOpen, setDoneOpen] = useState(false);
-  const [dragging, setDragging] = useState<string | null>(null);
-  const [overFocus, setOverFocus] = useState(false);
-
-  useEffect(() => {
-    fetch("/api/journal", { cache: "no-store" })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((next: Journal | null) => {
-        if (!next) return;
-        setJournal(next);
-        setNotes(next.notes);
-      })
-      .catch(() => null);
-  }, []);
-  // O diário salva sozinho logo depois de a pessoa parar de digitar.
-  useEffect(() => {
-    if (!journal || notes === journal.notes) return;
-    setSaving("salvando");
-    const timer = window.setTimeout(() => {
-      fetch("/api/journal", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ notes }) })
-        .then((res) => (res.ok ? res.json() : Promise.reject()))
-        .then((next) => {
-          setJournal((was) => (was ? { ...was, notes: next.notes } : was));
-          setSaving("salvo");
-        })
-        .catch(() => setSaving(""));
-    }, 900);
-    return () => window.clearTimeout(timer);
-  }, [notes, journal]);
-
-  const today = todayYmd();
-  const open = tasks.filter((one) => one.status !== "feito");
-  const focus = open.filter((one) => one.focus).slice(0, 3);
-  const todayList = open.filter((one) => !one.focus && one.due && one.due <= today).sort((a, b) => a.due.localeCompare(b.due));
-  const laterList = open.filter((one) => !one.focus && (!one.due || one.due > today)).sort((a, b) => (a.due || "9").localeCompare(b.due || "9"));
-  const doneToday = tasks.filter((one) => one.status === "feito" && one.doneAt === today);
-  const planned = focus.length + todayList.length + doneToday.length;
-  const week = Array.from({ length: 7 }, (_, i) => addDays(today, i + 1));
-
-  const add = () => {
-    if (!title.trim()) return;
-    onCreate(title.trim(), area, forToday ? today : "");
-    setTitle("");
-  };
-  const addFocus = (id: string) => {
-    if (focus.length >= 3) return;
-    onFocus(id, true);
-  };
-
-  const row = (task: Task, inFocus = false) => {
-    const late = task.due && task.due < today;
-    return (
-      <div
-        key={task.id}
-        draggable={!inFocus}
-        onDragStart={() => setDragging(task.id)}
-        onDragEnd={() => (setDragging(null), setOverFocus(false))}
-        className="m-card"
-        onClick={(event) => !(event.target as HTMLElement).closest("button") && onSelect(task.id)}
-        style={css(`display: flex; align-items: center; gap: 11px; min-height: 40px; padding: 0 8px 0 12px; border-radius: 10px; border: 1px solid transparent; cursor: pointer`)}
-      >
-        <Check done={task.status === "feito"} onClick={() => onMove(task.id, task.status === "feito" ? "a-fazer" : "feito")} />
-        <span style={css(`flex: 1; min-width: 0; font-size: 13.5px; line-height: 1.4; padding: 9px 0; color: ${task.status === "feito" ? FAINT : "oklch(0.94 0.006 85)"}; ${task.status === "feito" ? "text-decoration: line-through" : ""}`)}>{task.title}</span>
-        {task.notes && (
-          <span title="Tem notas" style={css(`flex: none; display: grid; color: ${FAINT}`)}>
-            <Svg size={13}>
-              <path d={NOTE_ICON}></path>
-            </Svg>
-          </span>
-        )}
-        {task.area && (
-          <span style={css(`flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: ${SOFT}`)}>
-            <span style={css(`width: 6px; height: 6px; border-radius: 99px; background: ${areaColorOf(task.area)}`)}></span>
-            {cap(task.area)}
-          </span>
-        )}
-        {task.due && (task.due !== today || inFocus) && <span style={css(`flex: none; font-size: 12px; color: ${late ? RED : SOFT}`)}>{dueLabel(task.due).toLowerCase()}</span>}
-        {task.status !== "feito" && (inFocus ? <Star on onClick={() => onFocus(task.id, false)} /> : focus.length < 3 && <Star on={false} hide onClick={() => addFocus(task.id)} />)}
-      </div>
-    );
-  };
-
-  const section = (label: string, extra?: React.ReactNode) => (
-    <div style={css(`display: flex; align-items: center; gap: 8px; margin: 22px 4px 6px; font-size: 12px; font-weight: 500; color: ${SOFT}`)}>
-      {label}
-      {extra}
-    </div>
-  );
-
-  return (
-    <div className="b-scroll" style={css("flex: 1; min-height: 0; overflow-y: auto; margin: 0 -20px; padding: 6px 20px 30px")}>
-      <div style={css("display: grid; grid-template-columns: 220px minmax(0, 600px) 240px; justify-content: center; align-items: start; gap: 28px")}>
-        {/* À esquerda: as prioridades da quinzena */}
-        <aside style={css("position: sticky; top: 0")}>
-          {(journal?.priorities.items.length ?? 0) > 0 && (
-            <section style={css(PANEL + "; padding-bottom: 8px")}>
-              <PanelHead icon="M5 21V4M5 4h11l-2 4 2 4H5" title="Prioridades" />
-              {journal!.priorities.items.slice(0, 4).map((one, i) => (
-                <div key={one.title} title={one.detail || one.title} style={css("display: flex; gap: 10px; padding: 6px 14px")}>
-                  <span style={css(`flex: none; width: 10px; font-size: 12px; font-variant-numeric: tabular-nums; color: ${FAINT}`)}>{i + 1}</span>
-                  <span style={css("display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 12.5px; line-height: 1.45; color: oklch(0.86 0.008 268)")}>{one.title}</span>
-                </div>
-              ))}
-            </section>
-          )}
-        </aside>
-
-        {/* No centro: o dia */}
-        <main style={css("min-width: 0")}>
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              add();
-            }}
-            style={css(PANEL + "; padding: 4px 6px 4px 14px")}
-          >
-            <div style={css("display: flex; align-items: center; gap: 10px")}>
-              <span style={css(`display: grid; color: ${SOFT}`)}>
-                <Svg size={15}>
-                  <path d="M12 5v14M5 12h14"></path>
-                </Svg>
-              </span>
-              <input
-                value={title}
-                onChange={(event) => setTitle(event.target.value)}
-                placeholder="Anotar uma tarefa"
-                className="m-plain"
-                style={css("flex: 1; min-width: 0; height: 40px; border: 0; background: transparent; font: inherit; font-size: 13.5px; color: oklch(0.95 0.006 85); outline: none")}
-              />
-              <button
-                type="button"
-                className="b-btn b-ghost"
-                onClick={() => setForToday((was) => !was)}
-                title="Clique para trocar"
-                style={css(`flex: none; height: 28px; padding: 0 10px; border: 0; border-radius: 8px; background: oklch(1 0 0 / 6%); font: inherit; font-size: 12px; color: ${SOFT}; cursor: pointer`)}
-              >
-                {forToday ? "Hoje" : "Sem data"}
-              </button>
-            </div>
-            {title && (
-              <div style={css("padding: 2px 0 10px 25px")}>
-                <AreaChips areas={areas} value={area} onChange={setArea} />
-              </div>
-            )}
-          </form>
-
-          {section(
-            "Foco",
-            <span style={css(`font-weight: 400; color: ${FAINT}`)}>
-              {focus.length} de 3
-            </span>,
-          )}
-          <div
-            onDragOver={(event) => {
-              if (!dragging || focus.length >= 3) return;
-              event.preventDefault();
-              setOverFocus(true);
-            }}
-            onDragLeave={() => setOverFocus(false)}
-            onDrop={() => {
-              if (dragging) addFocus(dragging);
-              setDragging(null);
-              setOverFocus(false);
-            }}
-            style={css(PANEL + `; padding: 4px; ${overFocus ? `border-color: color-mix(in oklch, ${GOLD} 55%, transparent)` : ""}`)}
-          >
-            {focus.map((task) => row(task, true))}
-            {focus.length < 3 && (
-              <div style={css(`display: flex; align-items: center; gap: 11px; min-height: 40px; padding: 0 12px; font-size: 12.5px; color: ${overFocus ? GOLD : FAINT}`)}>
-                <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinejoin="round">
-                  <path d={STAR}></path>
-                </svg>
-                {overFocus ? "Soltar aqui" : focus.length ? "Arraste mais uma tarefa para cá" : "Arraste uma tarefa para cá, ou passe o mouse numa e clique na estrela"}
-              </div>
-            )}
-          </div>
-
-          {section("Hoje", todayList.length ? <span style={css(`font-weight: 400; color: ${FAINT}`)}>{todayList.length}</span> : undefined)}
-          {todayList.map((task) => row(task))}
-          {!todayList.length && <div style={css(`padding: 4px 12px; font-size: 12.5px; color: ${FAINT}`)}>Nada vencendo hoje.</div>}
-
-          {laterList.length > 0 && (
-            <>
-              <button className="b-btn" onClick={() => setLater((was) => !was)} style={css(`display: flex; align-items: center; gap: 6px; margin: 22px 4px 6px; padding: 0; border: 0; background: none; font: inherit; font-size: 12px; font-weight: 500; color: ${SOFT}; cursor: pointer`)}>
-                Depois <span style={css(`font-weight: 400; color: ${FAINT}`)}>{laterList.length}</span>
-                <Svg size={12}>
-                  <path d={later ? "M6 15l6-6 6 6" : "M6 9l6 6 6-6"}></path>
-                </Svg>
-              </button>
-              {later && laterList.map((task) => row(task))}
-            </>
-          )}
-
-          {doneToday.length > 0 && (
-            <>
-              <button className="b-btn" onClick={() => setDoneOpen((was) => !was)} style={css(`display: flex; align-items: center; gap: 6px; margin: 22px 4px 6px; padding: 0; border: 0; background: none; font: inherit; font-size: 12px; font-weight: 500; color: ${SOFT}; cursor: pointer`)}>
-                Feitas hoje <span style={css(`font-weight: 400; color: ${FAINT}`)}>
-                  {doneToday.length} de {planned}
-                </span>
-                <Svg size={12}>
-                  <path d={doneOpen ? "M6 15l6-6 6 6" : "M6 9l6 6 6-6"}></path>
-                </Svg>
-              </button>
-              {doneOpen && doneToday.map((task) => row(task))}
-            </>
-          )}
-        </main>
-
-        {/* À direita: a semana e o diário */}
-        <aside style={css("position: sticky; top: 0; display: flex; flex-direction: column; gap: 14px")}>
-          <section style={css(PANEL + "; padding-bottom: 6px")}>
-            <PanelHead icon="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4" title="Semana" />
-            {week.map((day) => {
-              const list = open.filter((one) => one.due === day);
-              const runs = routines.filter((one) => one.routine.next && ymdOf(new Date(one.routine.next)) === day);
-              const first = list[0]?.title ?? (runs[0] ? runs[0].routine.name : "");
-              const count = list.length + runs.length;
-              return (
-                <button
-                  key={day}
-                  className="b-btn c-row"
-                  disabled={!list.length}
-                  onClick={() => list[0] && onSelect(list[0].id)}
-                  title={[...list.map((one) => one.title), ...runs.map((one) => hour(one.routine.next!) + " " + one.routine.name)].join("\n")}
-                  style={css(`display: flex; align-items: center; gap: 10px; width: 100%; height: 30px; padding: 0 14px; border: 0; background: transparent; text-align: left; font: inherit; font-size: 12.5px; color: inherit; cursor: ${list.length ? "pointer" : "default"}`)}
-                >
-                  <span style={css(`flex: none; width: 48px; color: ${count ? "oklch(0.88 0.008 268)" : FAINT}`)}>{new Date(day + "T12:00:00").toLocaleDateString("pt-BR", { weekday: "short", day: "numeric" }).replace(".", "").replace(",", "")}</span>
-                  <span style={css(`flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: ${count ? SOFT : FAINT}`)}>{first || "—"}</span>
-                  {count > 1 && <span style={css(`flex: none; font-size: 11.5px; color: ${FAINT}`)}>+{count - 1}</span>}
-                </button>
-              );
-            })}
-          </section>
-
-          <section style={css(PANEL + "; display: flex; flex-direction: column")}>
-            <PanelHead
-              icon="M6 4h11a1 1 0 0 1 1 1v15H7a2 2 0 0 1-2-2V5a1 1 0 0 1 1-1zM5 18a2 2 0 0 1 2-2h11M9 8h6"
-              title="Diário"
-              right={<span style={css(`font-size: 11.5px; color: ${saving === "salvo" ? GREEN : FAINT}`)}>{saving === "salvando" ? "Salvando…" : saving === "salvo" ? "Salvo" : ""}</span>}
-            />
-            <textarea
-              value={notes}
-              disabled={!journal}
-              onChange={(event) => setNotes(event.target.value)}
-              placeholder="Escrever sobre hoje…"
-              className="m-plain m-diary"
-              style={css("display: block; width: 100%; box-sizing: border-box; height: 110px; resize: none; padding: 0 14px 14px; border: 0; background: transparent; font: inherit; font-size: 13px; line-height: 1.6; color: oklch(0.9 0.008 268); outline: none; transition: height 0.2s ease")}
-            />
-          </section>
-        </aside>
-      </div>
-    </div>
   );
 }
 

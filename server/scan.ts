@@ -14,7 +14,8 @@ export type BrainNode = {
   paused?: boolean;
 };
 
-export type BrainApp = { path: string; label: string; desc: string; tag: string; links: string[] };
+// icon: o path SVG (24x24) da silhueta da marca; logo: a imagem, quando não há silhueta. O mapa desenha na cor do nó.
+export type BrainApp = { path: string; label: string; desc: string; tag: string; links: string[]; icon?: string; logo?: string };
 
 export type BrainTree = { areas: BrainNode[]; apps: BrainApp[] };
 

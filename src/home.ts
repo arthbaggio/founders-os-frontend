@@ -3,13 +3,16 @@
 import type { BrainNode } from "../server/scan";
 
 // --- O que aparece e como (Personalizar) ---
-export type Show = { skills: boolean; tools: boolean; notes: boolean; clock: boolean; views: boolean; title: boolean; search: boolean; legendBar: boolean };
-export const SHOW: Show = { skills: true, tools: true, notes: true, clock: true, views: true, title: true, search: true, legendBar: true };
+export type Show = { agenda: boolean; skills: boolean; tools: boolean; notes: boolean; clock: boolean; views: boolean; title: boolean; search: boolean; legendBar: boolean };
+export const SHOW: Show = { agenda: true, skills: true, tools: true, notes: true, clock: true, views: true, title: true, search: true, legendBar: true };
 
 export type ClockOpts = { side: "left" | "right"; seconds: boolean; date: boolean; h24: boolean };
 export const CLOCK: ClockOpts = { side: "right", seconds: true, date: false, h24: true };
 
-export type Tool = { id: string; name: string; url: string };
+// `logo`: sem o campo vale o logo padrão de public/logos/<id sem o "t-">.png|svg; texto vazio é
+// "sem imagem" (fica o desenho do tipo de ferramenta); uma imagem escolhida no Personalizar vem
+// aqui como data URL.
+export type Tool = { id: string; name: string; url: string; logo?: string };
 // Os sistemas que a empresa usa, de wiki/compartilhado/sistemas-e-ferramentas.md.
 export const TOOLS: Tool[] = [
   { id: "t-clickup", name: "ClickUp", url: "https://app.clickup.com" },

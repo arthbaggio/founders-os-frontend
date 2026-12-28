@@ -1,12 +1,45 @@
 // A barra de ferramentas, embaixo no meio: atalhos para os sistemas da empresa.
-// O ícone é o desenho do tipo de ferramenta, tirado do nome ou do link. O design
-// pedia o ícone do próprio site, mas Gmail, Agenda e Drive saem todos com o
-// mesmo "G" do Google: o desenho distingue melhor.
+// O ícone é, nesta ordem: a imagem escolhida no Personalizar; o logo de public/logos/<nome>.png|svg
+// (o nome é o id sem o "t-" ou, num atalho criado no Personalizar, o nome dele em minúsculas e com
+// hífens: "Google Drive" vira google-drive); e, sem logo, o desenho do tipo de ferramenta.
+import { useState } from "react";
 import { css } from "../css";
 import { TOOL_D, host, okUrl, toolIcon, type Tool } from "../home";
 import { Svg } from "./Icons";
 
+const LOGO_EXTS = ["png", "svg"];
+// Logos pretos sobre fundo transparente somem no escuro: ganham um bloco claro.
+const LIGHT_LOGOS = new Set(["notion", "clickup"]);
+const slug = (text: string) =>
+  text
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+
 export function ToolIcon({ tool, size }: { tool: Tool; size: number }) {
+  const [ext, setExt] = useState(0);
+  const name = /^t-[a-z0-9-]+$/.test(tool.id) ? tool.id.slice(2) : slug(tool.name);
+  const side = Math.round(size * 1.5);
+  // Imagem escolhida no Personalizar: vale no lugar do logo padrão.
+  if (tool.logo) {
+    return <img src={tool.logo} alt="" width={side} height={side} draggable={false} style={css("display: block; border-radius: 22%; object-fit: contain")} />;
+  }
+  // Logo tirado de propósito: fica só o desenho do tipo de ferramenta.
+  if (tool.logo !== "" && name && ext < LOGO_EXTS.length) {
+    return (
+      <img
+        src={"/logos/" + name + "." + LOGO_EXTS[ext]}
+        alt=""
+        width={side}
+        height={side}
+        draggable={false}
+        onError={() => setExt(ext + 1)}
+        style={css(`display: block; border-radius: 22%; object-fit: contain; ${LIGHT_LOGOS.has(name) ? "background: oklch(0.985 0.004 85); padding: 2px; box-sizing: border-box" : ""}`)}
+      />
+    );
+  }
   return (
     <Svg size={size}>
       <path d={TOOL_D[toolIcon(tool.name, tool.url)]}></path>

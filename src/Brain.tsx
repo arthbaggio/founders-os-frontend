@@ -14,6 +14,7 @@ import { Reader, type Page } from "./components/Reader";
 import { Clock } from "./components/Clock";
 import { Dock } from "./components/Dock";
 import { Manager, SkillsWidget } from "./components/Skills";
+import { AgendaWidget } from "./components/Agenda";
 import { AgentChat } from "./components/AgentChat";
 import { MissionControl } from "./components/MissionControl";
 import { NoteDialog, NotesWidget, blank, busy, titled, type Note } from "./components/Notes";
@@ -171,7 +172,12 @@ export class Brain extends Component<Props, State> {
     if (!["depts", "rings", "force"].includes(saved.view)) saved.view = "depts";
     const tool = (item: unknown) => !!item && typeof (item as { name: unknown }).name === "string" && typeof (item as { url: unknown }).url === "string";
     if (!Array.isArray(saved.tools) || !saved.tools.every(tool) || saved.tools.length < MIN_TOOLS || saved.tools.length > MAX_TOOLS) saved.tools = TOOLS;
-    saved.tools = saved.tools.map((item, i) => ({ id: item.id || "t" + i, name: item.name, url: item.url }));
+    saved.tools = saved.tools.map((item, i) => ({
+      id: item.id || "t" + i,
+      name: item.name,
+      url: item.url,
+      ...(typeof item.logo === "string" && (item.logo === "" || item.logo.startsWith("data:image/")) ? { logo: item.logo } : {}),
+    }));
     if (!Array.isArray(saved.favs)) saved.favs = [];
     saved.favs = saved.favs.filter((path) => typeof path === "string").slice(0, MAX_FAVS);
     if (![0, 1, 2, 3, 4].includes(saved.nextCount)) saved.nextCount = NEXT;
@@ -368,7 +374,7 @@ export class Brain extends Component<Props, State> {
     const foot = s.home.show.tools ? (s.home.toolNames ? 98 : 88) : 32;
     const panel = s.page ? 480 : s.manager || s.agents ? 440 : 0;
     const wide = panel > 0 && width > 900;
-    const left = wide && s.home.show.skills ? (width <= 1180 ? 264 : 308) + 32 : 0;
+    const left = wide && (s.home.show.skills || s.home.show.agenda) ? (width <= 1180 ? 264 : 308) + 32 : 0;
     const right = wide ? panel : 0;
     const key = foot + "," + left + "," + right;
     if (key === this.inset) return;
@@ -1242,6 +1248,7 @@ export class Brain extends Component<Props, State> {
           style={css("position: absolute; left: 16px; top: 112px; bottom: 16px; width: 308px; max-width: calc(100% - 32px); display: flex; flex-direction: column; gap: 12px; pointer-events: none")}
         >
           {card}
+          {show.agenda && <AgendaWidget now={s.now} compact={!!card} />}
           {show.skills && (
             <SkillsWidget
               cat={cat}
