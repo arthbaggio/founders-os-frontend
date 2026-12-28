@@ -2,6 +2,26 @@
 
 O frontend do cérebro: o mapa do wiki em `../founders-os-brain`, com o design "Cérebro v3" do Claude Design. Uso local.
 
+## Veja funcionando
+
+Gravado com o app rodando localmente sobre um cérebro de demonstração, da empresa fictícia "Rota Verde Snacks". O OpenBot foi simulado: nenhum agente real recebeu mensagem.
+
+**O mapa do cérebro.** Cada pasta de `wiki/` vira um departamento em volta da empresa. Clicar numa área abre as pastas e páginas dela; dá para trocar a vista (Departamentos, Anéis, Força) e buscar com `/`.
+
+![Mapa do cérebro: abrindo Vendas, trocando a vista e buscando](docs/images/gifs/mapa.gif)
+
+**Mission Control.** Meu dia com as prioridades, o foco e a semana; o Time com as tarefas em quadro, cada agente com o que está fazendo, e o organograma de quem coordena quem.
+
+![Mission Control: anotando uma tarefa, o quadro do time e o organograma](docs/images/gifs/mission-control.gif)
+
+**Conversa com os agentes.** Um agente por área. A Empresa recebe um pedido, lê o cérebro e devolve o plano da semana.
+
+![Conversando com o agente da Empresa](docs/images/gifs/agentes.gif)
+
+| Espaço: mini apps feitos pelo Claude | Notas com `N` em qualquer lugar |
+|---|---|
+| ![Espaço com os cartões de conteúdo, metas e lives](docs/images/gifs/espaco.gif) | ![Anotando uma nota que depois vai para a wiki](docs/images/gifs/nota.gif) |
+
 ## Instalar com o Claude (o jeito mais fácil)
 
 Abra o [Claude Code](https://claude.com/claude-code) numa pasta vazia e cole o pedido abaixo. Ele confere o que você já tem e mostra o que falta, e só instala depois do seu ok.
